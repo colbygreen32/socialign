@@ -8,6 +8,7 @@ import { buildConversation, completeConversation, insertConversation, updateConv
 import { buildFeedbackPrompt, buildRolePlayPrompt, MAX_USER_TURNS, parseFeedbackJson } from "./prompts";
 import { generateScenario } from "./generate-scenario";
 import { getScenarioById, insertScenario, listScenarios } from "./scenarios";
+import { getElevenLabsVoiceId } from "./voice-profiles";
 import { getUserByIpAddress } from "./users";
 import type { ConversationMessage, FeedbackReport, OpeningResponse, Scenario, TurnResponse, WordTiming } from "../shared/types";
 
@@ -66,9 +67,10 @@ app.post("/api/opening", async (req, res) => {
       return res.status(400).json({ error: "Unknown scenario." });
     }
 
+    const elevenLabsVoiceId = await getElevenLabsVoiceId(scenario.voiceId);
     const { audioBase64, audioMimeType, wordTimings } = await textToSpeech(
       scenario.openingLine,
-      scenario.voiceId,
+      elevenLabsVoiceId,
       scenario.ttsModelId
     );
 
@@ -123,9 +125,10 @@ app.post("/api/turn", upload.single("audio"), async (req, res) => {
     const transcript = await transcribeAudio(req.file);
     const nextTurnIndex = userTurnsSoFar + 1;
     const aiText = await generateRolePlayResponse(scenario, history, transcript, nextTurnIndex);
+    const elevenLabsVoiceId = await getElevenLabsVoiceId(scenario.voiceId);
     const { audioBase64, audioMimeType, wordTimings } = await textToSpeech(
       aiText,
-      scenario.voiceId,
+      elevenLabsVoiceId,
       scenario.ttsModelId
     );
 

@@ -14,6 +14,7 @@ describe("scenario generation helpers", () => {
   it("parses a generated scenario draft", () => {
     const draft = parseGeneratedScenarioDraft(
       JSON.stringify({
+        voiceId: "674f5c8e3b2a1c9d8e4f5a6b",
         title: "Farmers Market Chat",
         difficulty: "easy",
         userRole: "Shopper",
@@ -30,9 +31,11 @@ describe("scenario generation helpers", () => {
         },
         imagePrompt: "Photorealistic portrait of a vendor at a farmers market.",
         differentiationNote: "Different from coffee shop and library scenarios."
-      })
+      }),
+      new Set(["674f5c8e3b2a1c9d8e4f5a6b"])
     );
 
+    expect(draft.voiceId).toBe("674f5c8e3b2a1c9d8e4f5a6b");
     expect(draft.title).toBe("Farmers Market Chat");
     expect(draft.persona.gender).toBe("female");
   });

@@ -1,10 +1,18 @@
 export type Speaker = "user" | "ai";
 
-export interface ScenarioVoiceParams {
-  gender: "female" | "male" | "neutral";
-  ageRange: "young" | "adult" | "mature";
-  accent: string;
-  voiceName: string;
+export type VoiceGender = "female" | "male" | "neutral";
+export type VoiceAgeRange = "young" | "adult" | "mature";
+
+export interface Voice {
+  id: string;
+  elevenLabsVoiceId: string;
+  name: string;
+  gender: VoiceGender | null;
+  ageRange: VoiceAgeRange | null;
+  accent: string | null;
+  descriptive: string | null;
+  category: string | null;
+  syncedAt: string;
 }
 
 export interface Scenario {
@@ -12,7 +20,6 @@ export interface Scenario {
   title: string;
   voiceId: string;
   ttsModelId: string;
-  voiceParams?: ScenarioVoiceParams;
   difficulty: "easy" | "medium" | "hard";
   imageUrl?: string;
   userRole: string;

@@ -8,13 +8,16 @@ function scenarioImageUrl(filename: string) {
   return `${assetsBaseUrl}/scenarios/${filename}`;
 }
 
-export const scenarioSeedData: Scenario[] = [
+export type SeedScenario = Omit<Scenario, "voiceId"> & {
+  elevenLabsVoiceId: string;
+};
+
+export const scenarioSeedData: SeedScenario[] = [
   {
     id: "coffee-shop-chat",
     title: "Coffee Shop Chat",
-    voiceId: "FGY2WhTYpPnrIDTdsKH5",
+    elevenLabsVoiceId: "FGY2WhTYpPnrIDTdsKH5",
     ttsModelId: "eleven_flash_v2_5",
-    voiceParams: { gender: "female", ageRange: "adult", accent: "american", voiceName: "Laura" },
     difficulty: "easy",
     imageUrl: scenarioImageUrl("coffee-shop-chat.png"),
     userRole: "Customer",
@@ -35,9 +38,8 @@ export const scenarioSeedData: Scenario[] = [
   {
     id: "library-help-desk",
     title: "Ask a Librarian for Help",
-    voiceId: "EXAVITQu4vr4xnSDxMaL",
+    elevenLabsVoiceId: "EXAVITQu4vr4xnSDxMaL",
     ttsModelId: "eleven_flash_v2_5",
-    voiceParams: { gender: "female", ageRange: "young", accent: "american", voiceName: "Bella" },
     difficulty: "easy",
     imageUrl: scenarioImageUrl("library-help-desk.png"),
     userRole: "Library visitor",
@@ -58,9 +60,8 @@ export const scenarioSeedData: Scenario[] = [
   {
     id: "uber-small-talk",
     title: "Uber Small Talk",
-    voiceId: "NQMJRVvPew6HsaebYnZj",
+    elevenLabsVoiceId: "NQMJRVvPew6HsaebYnZj",
     ttsModelId: "eleven_flash_v2_5",
-    voiceParams: { gender: "male", ageRange: "adult", accent: "american", voiceName: "Drew" },
     difficulty: "medium",
     imageUrl: scenarioImageUrl("uber-small-talk.png"),
     userRole: "Passenger",
@@ -81,9 +82,8 @@ export const scenarioSeedData: Scenario[] = [
   {
     id: "conference-networking",
     title: "Conference Networking",
-    voiceId: "nPczCjzI2devNBz1zQrb",
+    elevenLabsVoiceId: "nPczCjzI2devNBz1zQrb",
     ttsModelId: "eleven_flash_v2_5",
-    voiceParams: { gender: "male", ageRange: "adult", accent: "american", voiceName: "Brian" },
     difficulty: "hard",
     imageUrl: scenarioImageUrl("conference-networking.png"),
     userRole: "Conference attendee",
@@ -104,9 +104,8 @@ export const scenarioSeedData: Scenario[] = [
   {
     id: "hotel-check-in",
     title: "Hotel Check-In",
-    voiceId: "QdXBkuTz3N5kZdpJ53ix",
+    elevenLabsVoiceId: "QdXBkuTz3N5kZdpJ53ix",
     ttsModelId: "eleven_flash_v2_5",
-    voiceParams: { gender: "female", ageRange: "mature", accent: "american", voiceName: "Matilda" },
     difficulty: "medium",
     imageUrl: scenarioImageUrl("hotel-check-in.png"),
     userRole: "Guest",
@@ -127,9 +126,8 @@ export const scenarioSeedData: Scenario[] = [
   {
     id: "coworker-favor",
     title: "Ask a Coworker for Help",
-    voiceId: "iP95p4xoKVk53GoZ742B",
+    elevenLabsVoiceId: "iP95p4xoKVk53GoZ742B",
     ttsModelId: "eleven_flash_v2_5",
-    voiceParams: { gender: "male", ageRange: "young", accent: "american", voiceName: "Chris" },
     difficulty: "hard",
     imageUrl: scenarioImageUrl("coworker-favor.png"),
     userRole: "Teammate",

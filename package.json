@@ -11,6 +11,8 @@
     "preview": "vite preview --host 0.0.0.0",
     "start": "NODE_ENV=production tsx server/index.ts",
     "seed:scenarios": "tsx scripts/seed-scenarios.ts",
+    "sync:voices": "tsx scripts/sync-voices.ts",
+    "migrate:scenario-voices": "tsx scripts/migrate-scenario-voice-ids.ts",
     "create:user": "tsx scripts/create-user.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"

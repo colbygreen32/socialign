@@ -1,7 +1,8 @@
 import sharp from "sharp";
-import type { Scenario } from "../shared/types";
-import { formatPersonaAccentsForPrompt, isPersonaAccent } from "./elevenlabs-accents";
-import { matchVoice, type PersonaVoiceMatch } from "./voices";
+import type { Scenario, Voice } from "../shared/types";
+import { syncVoicesFromElevenLabs } from "./elevenlabs-sync";
+import { listVoicesExcluding } from "./voice-profiles";
+import { voicePersonalitySummary } from "./voice-labels";
 import { uploadScenarioImage } from "./s3";
 
 const ttsModelId = "eleven_flash_v2_5";
@@ -15,6 +16,7 @@ export interface GenerateScenarioOptions {
 }
 
 export interface GeneratedScenarioDraft {
+  voiceId: string;
   title: string;
   difficulty: Scenario["difficulty"];
   userRole: string;
@@ -23,7 +25,10 @@ export interface GeneratedScenarioDraft {
   goal: string;
   openingLine: string;
   successCriteria: string[];
-  persona: PersonaVoiceMatch & {
+  persona: {
+    gender: "female" | "male" | "neutral";
+    ageRange: "young" | "adult" | "mature";
+    accent: string;
     appearance: string;
     ethnicity?: string;
   };
@@ -44,27 +49,33 @@ export async function generateScenario(
   existingScenarios: Scenario[],
   options: GenerateScenarioOptions = {}
 ): Promise<Scenario> {
+  await syncVoicesFromElevenLabs();
+
+  const usedVoiceIds = existingScenarios.map((scenario) => scenario.voiceId);
+  const availableVoices = await listVoicesExcluding(usedVoiceIds);
+  if (!availableVoices.length) {
+    throw new Error("No unused voices are available. Run npm run sync:voices or retire a scenario voice.");
+  }
+
   const draft = await generateScenarioDraft(
     existingScenarios.map(summarizeScenario),
+    availableVoices,
     options
   );
+  const selectedVoice = availableVoices.find((voice) => voice.id === draft.voiceId);
+  if (!selectedVoice) {
+    throw new Error("Generated scenario selected a voice that is not available.");
+  }
+
   const id = createScenarioId(draft.title);
-  const usedVoiceIds = existingScenarios.map((scenario) => scenario.voiceId);
   const imageBuffer = await generateScenarioImage(draft.imagePrompt, draft.aiRole);
   const imageUrl = await uploadScenarioImage(id, imageBuffer);
-  const voice = await matchVoice(draft.persona, usedVoiceIds);
 
   return {
     id,
     title: draft.title,
-    voiceId: voice.voiceId,
+    voiceId: selectedVoice.id,
     ttsModelId,
-    voiceParams: {
-      gender: draft.persona.gender,
-      ageRange: draft.persona.ageRange,
-      accent: draft.persona.accent,
-      voiceName: voice.name
-    },
     difficulty: draft.difficulty,
     imageUrl,
     userRole: draft.userRole,
@@ -89,6 +100,7 @@ function summarizeScenario(scenario: Scenario): ExistingScenarioSummary {
 
 export async function generateScenarioDraft(
   existingScenarios: ExistingScenarioSummary[],
+  availableVoices: Voice[],
   options: GenerateScenarioOptions
 ): Promise<GeneratedScenarioDraft> {
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -108,7 +120,7 @@ export async function generateScenarioDraft(
         },
         {
           role: "user",
-          content: buildGenerationUserPrompt(existingScenarios, options)
+          content: buildGenerationUserPrompt(existingScenarios, availableVoices, options)
         }
       ]
     })
@@ -119,7 +131,8 @@ export async function generateScenarioDraft(
   }
 
   const data = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
-  return parseGeneratedScenarioDraft(data.choices?.[0]?.message?.content ?? "");
+  const allowedVoiceIds = new Set(availableVoices.map((voice) => voice.id));
+  return parseGeneratedScenarioDraft(data.choices?.[0]?.message?.content ?? "", allowedVoiceIds);
 }
 
 function buildGenerationSystemPrompt() {
@@ -130,12 +143,14 @@ function buildGenerationSystemPrompt() {
     "The openingLine is always the first line spoken aloud by the AI as aiRole when the session starts—never userRole dialogue.",
     "goal and successCriteria describe what the human practicing as userRole should accomplish.",
     "persona and imagePrompt must depict aiRole only—the person the user sees in the portrait and hears in conversation.",
+    "You must choose exactly one voiceId from the available voices list provided by the user.",
+    "Build aiRole, persona, imagePrompt, and openingLine to fit the selected voice's gender, ageRange, accent, and personality.",
     "If the situation would normally have the user speak first, still write an openingLine for aiRole that naturally opens the exchange (for example a greeting or welcome), not the user's eventual request.",
     "Invent a distinct AI character the user will talk to. Prioritize diversity across age, gender presentation, ethnicity, background, setting, and social dynamic.",
     "Avoid repeating or closely mirroring existing scenarios in setting, roles, goals, or social context.",
     "Return JSON only with keys:",
-    "title, difficulty, userRole, aiRole, setting, goal, openingLine, successCriteria, persona, imagePrompt, differentiationNote.",
-    `persona must include gender (female|male|neutral), ageRange (young|adult|mature), accent (${formatPersonaAccentsForPrompt()}), appearance (1-2 sentences describing aiRole), and optional ethnicity.`,
+    "voiceId, title, difficulty, userRole, aiRole, setting, goal, openingLine, successCriteria, persona, imagePrompt, differentiationNote.",
+    "persona must include gender (female|male|neutral), ageRange (young|adult|mature), accent (string matching the selected voice), appearance (1-2 sentences describing aiRole), and optional ethnicity.",
     "successCriteria must be an array of exactly 5 short strings aimed at userRole.",
     "openingLine must sound natural when spoken aloud by aiRole and must match aiRole's perspective.",
     "imagePrompt must describe a photorealistic vertical portrait of ONLY the aiRole character in their environment.",
@@ -147,9 +162,12 @@ function buildGenerationSystemPrompt() {
 
 function buildGenerationUserPrompt(
   existingScenarios: ExistingScenarioSummary[],
+  availableVoices: Voice[],
   options: GenerateScenarioOptions
 ) {
   const lines = [
+    "Available voices (pick exactly one voiceId):",
+    JSON.stringify(availableVoices.map(voicePersonalitySummary), null, 2),
     "Existing scenarios to differentiate from:",
     JSON.stringify(existingScenarios, null, 2)
   ];
@@ -166,13 +184,13 @@ function buildGenerationUserPrompt(
 
   lines.push(
     "Create one fresh scenario that feels meaningfully different from the existing list.",
-    "Pick a persona that increases overall diversity across the catalog."
+    "Choose a voice that increases overall diversity across the catalog."
   );
 
   return lines.join("\n\n");
 }
 
-export function parseGeneratedScenarioDraft(content: string): GeneratedScenarioDraft {
+export function parseGeneratedScenarioDraft(content: string, allowedVoiceIds: Set<string>): GeneratedScenarioDraft {
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);
@@ -185,6 +203,11 @@ export function parseGeneratedScenarioDraft(content: string): GeneratedScenarioD
   }
 
   const record = parsed as Record<string, unknown>;
+  const voiceId = typeof record.voiceId === "string" ? record.voiceId.trim() : "";
+  if (!voiceId || !allowedVoiceIds.has(voiceId)) {
+    throw new Error("Generated scenario selected an invalid or unavailable voice.");
+  }
+
   const persona = record.persona;
   if (!persona || typeof persona !== "object") {
     throw new Error("Generated scenario is missing persona details.");
@@ -208,10 +231,9 @@ export function parseGeneratedScenarioDraft(content: string): GeneratedScenarioD
   }
 
   const accent = personaRecord.accent;
-  if (typeof accent !== "string" || !isPersonaAccent(accent)) {
+  if (typeof accent !== "string" || !accent.trim()) {
     throw new Error("Generated persona has an invalid accent.");
   }
-  const normalizedAccent = accent.trim().toLowerCase();
 
   const difficulty = record.difficulty;
   if (difficulty !== "easy" && difficulty !== "medium" && difficulty !== "hard") {
@@ -231,6 +253,7 @@ export function parseGeneratedScenarioDraft(content: string): GeneratedScenarioD
   }
 
   return {
+    voiceId,
     title: String(record.title).trim(),
     difficulty,
     userRole: String(record.userRole).trim(),
@@ -242,7 +265,7 @@ export function parseGeneratedScenarioDraft(content: string): GeneratedScenarioD
     persona: {
       gender,
       ageRange,
-      accent: normalizedAccent,
+      accent: accent.trim().toLowerCase(),
       appearance: appearance.trim(),
       ethnicity: typeof personaRecord.ethnicity === "string" ? personaRecord.ethnicity.trim() : undefined
     },
