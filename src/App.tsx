@@ -477,7 +477,7 @@ export default function App() {
     return (
       <main className="home-shell">
         <section className="home-header">
-          <p className="eyebrow">Conversation Role Play</p>
+          <p className="eyebrow">Socialign</p>
           <h1>Choose a practice scenario</h1>
         </section>
 
@@ -512,7 +512,7 @@ export default function App() {
     <main className={`app-shell ${feedback ? "scoring" : ""}`}>
       <section className="scenario-bar" aria-label="Scenario selection">
         <div className="scenario-bar-heading">
-          <p className="eyebrow">Conversation Role Play</p>
+          <p className="eyebrow">Socialign</p>
           <h1>{selectedScenario?.title ?? "Loading scenario"}</h1>
         </div>
 
@@ -536,7 +536,7 @@ export default function App() {
         ) : null}
       </section>
 
-      <section className={`conversation-panel ${feedback ? "complete" : ""}`} aria-label="Role play conversation">
+      <section className={`conversation-panel ${feedback ? "complete" : ""}`} aria-label="Socialign practice session">
         <header className="conversation-header">
           <div>
             <p className="eyebrow">Practice session</p>
