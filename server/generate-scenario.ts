@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import type { Scenario } from "../shared/types";
+import { formatPersonaAccentsForPrompt, isPersonaAccent } from "./elevenlabs-accents";
 import { matchVoice, type PersonaVoiceMatch } from "./voices";
 import { uploadScenarioImage } from "./s3";
 
@@ -49,15 +50,21 @@ export async function generateScenario(
   );
   const id = createScenarioId(draft.title);
   const usedVoiceIds = existingScenarios.map((scenario) => scenario.voiceId);
-  const voice = matchVoice(draft.persona, usedVoiceIds);
   const imageBuffer = await generateScenarioImage(draft.imagePrompt, draft.aiRole);
   const imageUrl = await uploadScenarioImage(id, imageBuffer);
+  const voice = await matchVoice(draft.persona, usedVoiceIds);
 
   return {
     id,
     title: draft.title,
     voiceId: voice.voiceId,
     ttsModelId,
+    voiceParams: {
+      gender: draft.persona.gender,
+      ageRange: draft.persona.ageRange,
+      accent: draft.persona.accent,
+      voiceName: voice.name
+    },
     difficulty: draft.difficulty,
     imageUrl,
     userRole: draft.userRole,
@@ -128,7 +135,7 @@ function buildGenerationSystemPrompt() {
     "Avoid repeating or closely mirroring existing scenarios in setting, roles, goals, or social context.",
     "Return JSON only with keys:",
     "title, difficulty, userRole, aiRole, setting, goal, openingLine, successCriteria, persona, imagePrompt, differentiationNote.",
-    "persona must include gender (female|male|neutral), ageRange (young|adult|mature), accent (american|british|neutral), appearance (1-2 sentences describing aiRole), and optional ethnicity.",
+    `persona must include gender (female|male|neutral), ageRange (young|adult|mature), accent (${formatPersonaAccentsForPrompt()}), appearance (1-2 sentences describing aiRole), and optional ethnicity.`,
     "successCriteria must be an array of exactly 5 short strings aimed at userRole.",
     "openingLine must sound natural when spoken aloud by aiRole and must match aiRole's perspective.",
     "imagePrompt must describe a photorealistic vertical portrait of ONLY the aiRole character in their environment.",
@@ -201,8 +208,10 @@ export function parseGeneratedScenarioDraft(content: string): GeneratedScenarioD
   }
 
   const accent = personaRecord.accent;
-  const parsedAccent =
-    accent === "american" || accent === "british" || accent === "neutral" ? accent : undefined;
+  if (typeof accent !== "string" || !isPersonaAccent(accent)) {
+    throw new Error("Generated persona has an invalid accent.");
+  }
+  const normalizedAccent = accent.trim().toLowerCase();
 
   const difficulty = record.difficulty;
   if (difficulty !== "easy" && difficulty !== "medium" && difficulty !== "hard") {
@@ -233,7 +242,7 @@ export function parseGeneratedScenarioDraft(content: string): GeneratedScenarioD
     persona: {
       gender,
       ageRange,
-      accent: parsedAccent,
+      accent: normalizedAccent,
       appearance: appearance.trim(),
       ethnicity: typeof personaRecord.ethnicity === "string" ? personaRecord.ethnicity.trim() : undefined
     },

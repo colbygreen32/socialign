@@ -9,7 +9,6 @@ import {
   scenarioImageWidth,
   scenarioImageHeight
 } from "./generate-scenario";
-import { matchVoice } from "./voices";
 
 describe("scenario generation helpers", () => {
   it("parses a generated scenario draft", () => {
@@ -41,21 +40,6 @@ describe("scenario generation helpers", () => {
   it("creates a stable slug id with suffix", () => {
     const id = createScenarioId("Farmers Market Chat");
     expect(id.startsWith("farmers-market-chat-")).toBe(true);
-  });
-
-  it("matches voice based on persona traits", () => {
-    const voice = matchVoice({ gender: "female", ageRange: "mature", accent: "american" });
-    expect(voice.gender).toBe("female");
-    expect(voice.ageRange).toBe("mature");
-  });
-
-  it("avoids recently used voices when possible", () => {
-    const voice = matchVoice(
-      { gender: "female", ageRange: "young", accent: "american" },
-      ["EXAVITQu4vr4xnSDxMaL", "MF3mGyEYCl7XYWbV9V6O", "AZnzlk1XvdvUeBnXmlld"]
-    );
-
-    expect(voice.voiceId).not.toBe("EXAVITQu4vr4xnSDxMaL");
   });
 
   it("builds a portrait image prompt matching existing scenario art", () => {

@@ -1,10 +1,18 @@
 export type Speaker = "user" | "ai";
 
+export interface ScenarioVoiceParams {
+  gender: "female" | "male" | "neutral";
+  ageRange: "young" | "adult" | "mature";
+  accent: string;
+  voiceName: string;
+}
+
 export interface Scenario {
   id: string;
   title: string;
   voiceId: string;
   ttsModelId: string;
+  voiceParams?: ScenarioVoiceParams;
   difficulty: "easy" | "medium" | "hard";
   imageUrl?: string;
   userRole: string;

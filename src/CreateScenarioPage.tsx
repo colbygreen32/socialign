@@ -122,10 +122,6 @@ export default function CreateScenarioPage() {
               <span>Goal</span>
               <p>{scenario.goal}</p>
             </div>
-            <div className="scenario-copy-block">
-              <span>Opening line</span>
-              <p>{scenario.openingLine}</p>
-            </div>
             <div className="create-actions">
               <Link className="primary-action" to={`/scenarios/${scenario.id}`}>
                 Practice this scenario

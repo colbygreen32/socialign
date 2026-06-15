@@ -42,7 +42,7 @@ app.get("/api/scenarios/:id", async (req, res) => {
 
 app.post("/api/scenarios/generate", async (req, res) => {
   try {
-    requireEnv(["OPENAI_API_KEY"]);
+    requireEnv(["OPENAI_API_KEY", "ELEVENLABS_API_KEY"]);
 
     const existingScenarios = await listScenarios();
     const themeHint = stringField(req.body.themeHint);
