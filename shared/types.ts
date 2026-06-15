@@ -1,0 +1,80 @@
+export type Speaker = "user" | "ai";
+
+export interface Scenario {
+  id: string;
+  title: string;
+  voiceId: string;
+  ttsModelId: string;
+  difficulty: "easy" | "medium" | "hard";
+  imageUrl?: string;
+  userRole: string;
+  aiRole: string;
+  setting: string;
+  goal: string;
+  openingLine: string;
+  successCriteria: string[];
+}
+
+export interface ConversationMessage {
+  id: string;
+  speaker: Speaker;
+  text: string;
+  wordTimings?: WordTiming[];
+}
+
+export interface WordTiming {
+  word: string;
+  start: number;
+  end: number;
+}
+
+export interface TurnResponse {
+  transcript: string;
+  aiText: string;
+  audioBase64: string;
+  audioMimeType: string;
+  wordTimings: WordTiming[];
+  turnIndex: number;
+  isComplete: boolean;
+}
+
+export interface OpeningResponse {
+  aiText: string;
+  audioBase64: string;
+  audioMimeType: string;
+  wordTimings: WordTiming[];
+}
+
+export interface ScoreCategory {
+  score: number;
+  note: string;
+  tips: CategoryTip[];
+}
+
+export interface CategoryTip {
+  suggestion: string;
+  example: string;
+  insteadOf?: string;
+}
+
+export interface FillerOccurrence {
+  term: string;
+  before: string;
+  filler: string;
+  after: string;
+}
+
+export interface FeedbackReport {
+  overallScore: number;
+  categories: {
+    goal: ScoreCategory;
+    warmth: ScoreCategory;
+    fluency: ScoreCategory;
+    concision: ScoreCategory;
+    fillerWords: ScoreCategory;
+  };
+  detectedFillers: string[];
+  fillerOccurrences: FillerOccurrence[];
+  wentWell: string[];
+  couldImprove: string[];
+}
