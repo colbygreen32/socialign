@@ -1,14 +1,17 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import type { Scenario } from "../shared/types";
-import { DifficultyChip, ScenarioArt } from "./scenario-ui";
+import { authFetch } from "./auth/api";
+import { useAuth } from "./auth/AuthProvider";
+import { DifficultyChip, BestScoreRing, ScenarioArt } from "./scenario-ui";
 
 export default function HomePage() {
+  const { signOutUser, user } = useAuth();
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    fetch("/api/scenarios")
+    authFetch("/api/scenarios")
       .then((response) => response.json())
       .then((data: Scenario[]) => setScenarios(data))
       .catch(() => {
@@ -19,8 +22,18 @@ export default function HomePage() {
   return (
     <main className="home-shell">
       <section className="home-header">
-        <p className="eyebrow">Socialign</p>
-        <h1>Choose a practice scenario</h1>
+        <div className="home-header-row">
+          <div>
+            <p className="eyebrow">Socialign</p>
+            <h1>Choose a practice scenario</h1>
+          </div>
+          <div className="home-user-bar">
+            {user ? <span className="home-user-name">{user.firstName}</span> : null}
+            <button className="text-button" onClick={() => signOutUser()} type="button">
+              Sign out
+            </button>
+          </div>
+        </div>
       </section>
 
       {error ? (
@@ -32,7 +45,10 @@ export default function HomePage() {
       <section className="scenario-grid" aria-label="Scenario selection">
         {scenarios.map((scenario) => (
           <Link className="home-scenario-card" key={scenario.id} to={`/scenarios/${scenario.id}`}>
-            <ScenarioArt scenario={scenario} variant="card" />
+            <div className="home-scenario-art-wrap">
+              <ScenarioArt scenario={scenario} variant="card" />
+              <BestScoreRing score={scenario.bestScore} />
+            </div>
             <div className="home-scenario-body">
               <div className="home-scenario-card-header">
                 <span>{scenario.title}</span>

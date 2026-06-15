@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { authFetch } from "./auth/api";
 import { Link } from "react-router-dom";
 import type { Scenario } from "../shared/types";
 
@@ -23,7 +24,7 @@ export default function CreateScenarioPage() {
     setScenario(null);
 
     try {
-      const response = await fetch("/api/scenarios/generate", {
+      const response = await authFetch("/api/scenarios/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

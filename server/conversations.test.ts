@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { buildConversation, createConversationId, transcriptForStorage } from "./conversations";
-import { getClientIp } from "./client-ip";
-import type { Request } from "express";
 
 describe("conversation helpers", () => {
   it("creates stable conversation ids from scenario ids", () => {
@@ -9,12 +7,11 @@ describe("conversation helpers", () => {
     expect(id).toMatch(/^conv-farmers-market-chat-abc1-[a-z0-9]{6}$/);
   });
 
-  it("builds a started conversation linked by ip address", () => {
+  it("builds a started conversation linked to a user", () => {
     const conversation = buildConversation({
       id: "conv-test",
       scenarioId: "scenario-1",
       scenarioTitle: "Farmers Market Chat",
-      ipAddress: "23.127.5.161",
       userId: "colby-green-7omsib",
       transcript: [{ id: "opening", speaker: "ai", text: "Hey there." }]
     });
@@ -22,7 +19,6 @@ describe("conversation helpers", () => {
     expect(conversation).toMatchObject({
       id: "conv-test",
       userId: "colby-green-7omsib",
-      ipAddress: "23.127.5.161",
       scenarioId: "scenario-1",
       scenarioTitle: "Farmers Market Chat",
       status: "started",
@@ -45,27 +41,5 @@ describe("conversation helpers", () => {
         }
       ])
     ).toEqual([{ id: "1", speaker: "user", text: "Hello" }]);
-  });
-});
-
-describe("getClientIp", () => {
-  it("reads the first forwarded address when present", () => {
-    const req = {
-      headers: { "x-forwarded-for": "203.0.113.10, 70.41.3.18" },
-      ip: "127.0.0.1",
-      socket: { remoteAddress: "127.0.0.1" }
-    } as unknown as Request;
-
-    expect(getClientIp(req)).toBe("203.0.113.10");
-  });
-
-  it("falls back to req.ip", () => {
-    const req = {
-      headers: {},
-      ip: "198.51.100.4",
-      socket: { remoteAddress: "127.0.0.1" }
-    } as unknown as Request;
-
-    expect(getClientIp(req)).toBe("198.51.100.4");
   });
 });

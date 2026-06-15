@@ -9,6 +9,7 @@ import type {
   TurnResponse,
   WordTiming
 } from "../shared/types";
+import { authFetch } from "./auth/api";
 import { DifficultyChip, ScenarioArt } from "./scenario-ui";
 
 type FeedbackCategoryKey = keyof FeedbackReport["categories"];
@@ -60,7 +61,7 @@ export default function App() {
     setScenarioLoading(true);
     setError("");
 
-    fetch(`/api/scenarios/${scenarioId}`)
+    authFetch(`/api/scenarios/${scenarioId}`)
       .then(async (response) => {
         if (!response.ok) {
           throw new Error(response.status === 404 ? "Scenario not found." : await readApiError(response));
@@ -157,7 +158,7 @@ export default function App() {
     setSessionState("starting");
 
     try {
-      const response = await fetch("/api/opening", {
+      const response = await authFetch("/api/opening", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scenarioId: selectedScenario.id })
@@ -236,7 +237,7 @@ export default function App() {
         formData.append("conversationId", conversationIdRef.current);
       }
 
-      const response = await fetch("/api/turn", {
+      const response = await authFetch("/api/turn", {
         method: "POST",
         body: formData
       });
@@ -320,7 +321,7 @@ export default function App() {
 
     setSessionState("scoring");
 
-    const response = await fetch("/api/feedback", {
+    const response = await authFetch("/api/feedback", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

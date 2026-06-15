@@ -14,9 +14,24 @@ export async function listConversationsByUserId(userId: string): Promise<Convers
   return db.collection<Conversation>(collectionName).find({ userId }).sort({ startedAt: -1 }).toArray();
 }
 
-export async function listConversationsByIpAddress(ipAddress: string): Promise<Conversation[]> {
+export async function getBestScoresByScenarioForUserId(userId: string): Promise<Record<string, number>> {
   const db = await getDb();
-  return db.collection<Conversation>(collectionName).find({ ipAddress }).sort({ startedAt: -1 }).toArray();
+  const results = await db
+    .collection<Conversation>(collectionName)
+    .aggregate<{ _id: string; bestScore: number }>([
+      { $match: { userId, status: "completed", overallScore: { $type: "number" } } },
+      { $group: { _id: "$scenarioId", bestScore: { $max: "$overallScore" } } }
+    ])
+    .toArray();
+
+  const scores: Record<string, number> = {};
+  for (const row of results) {
+    if (typeof row._id === "string" && typeof row.bestScore === "number") {
+      scores[row._id] = row.bestScore;
+    }
+  }
+
+  return scores;
 }
 
 export async function insertConversation(conversation: Conversation): Promise<Conversation> {
@@ -76,8 +91,7 @@ export function createConversationId(scenarioId: string) {
 export function buildConversation(input: {
   scenarioId: string;
   scenarioTitle: string;
-  ipAddress: string;
-  userId: string | null;
+  userId: string;
   transcript?: ConversationMessage[];
   id?: string;
 }): Conversation {
@@ -86,7 +100,6 @@ export function buildConversation(input: {
   return {
     id: input.id ?? createConversationId(input.scenarioId),
     userId: input.userId,
-    ipAddress: input.ipAddress.trim(),
     scenarioId: input.scenarioId,
     scenarioTitle: input.scenarioTitle,
     status: "started",

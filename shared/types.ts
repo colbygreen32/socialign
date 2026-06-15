@@ -20,6 +20,7 @@ export interface Scenario {
   title: string;
   voiceId: string;
   ttsModelId: string;
+  bestScore?: number | null;
   difficulty: "easy" | "medium" | "hard";
   imageUrl?: string;
   userRole: string;
@@ -102,9 +103,10 @@ export interface GenerateScenarioRequest {
 
 export interface User {
   id: string;
+  cognitoSub: string;
+  email: string;
   firstName: string;
   lastName: string;
-  ipAddress: string;
   createdAt: string;
 }
 
@@ -112,8 +114,7 @@ export type ConversationStatus = "started" | "completed";
 
 export interface Conversation {
   id: string;
-  userId: string | null;
-  ipAddress: string;
+  userId: string;
   scenarioId: string;
   scenarioTitle: string;
   status: ConversationStatus;

@@ -1,23 +1,23 @@
 import "dotenv/config";
 import { closeDb } from "../server/db";
-import { buildUser, getUserById, insertUser } from "../server/users";
+import type { AuthClaims } from "../server/auth";
+import { getOrCreateUserFromAuth } from "../server/users";
 
 async function main() {
-  const [firstName, lastName, ipAddress] = process.argv.slice(2);
+  const [firstName, lastName, email, cognitoSub] = process.argv.slice(2);
 
-  if (!firstName || !lastName || !ipAddress) {
-    throw new Error("Usage: npm run create:user -- <firstName> <lastName> <ipAddress>");
+  if (!firstName || !lastName || !email || !cognitoSub) {
+    throw new Error("Usage: npm run create:user -- <firstName> <lastName> <email> <cognitoSub>");
   }
 
-  const user = buildUser({ firstName, lastName, ipAddress });
-  const existing = await getUserById(user.id);
-  await insertUser(user);
+  const auth: AuthClaims = {
+    sub: cognitoSub,
+    email,
+    givenName: firstName,
+    familyName: lastName
+  };
 
-  console.log(
-    existing
-      ? `Updated user ${user.id} in ${process.env.MONGODB_DB ?? "socialign"}.users`
-      : `Created user ${user.id} in ${process.env.MONGODB_DB ?? "socialign"}.users`
-  );
+  const user = await getOrCreateUserFromAuth(auth);
   console.log(JSON.stringify(user, null, 2));
 }
 

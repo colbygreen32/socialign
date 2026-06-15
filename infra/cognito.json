@@ -1,0 +1,19 @@
+{
+  "region": "us-east-1",
+  "userPoolId": "us-east-1_dIajYyC81",
+  "userPoolName": "socialign-users",
+  "clientId": "3pa1dth9qpa3hkvqrl8lnut8i4",
+  "clientName": "socialign-web",
+  "domain": "socialign-auth.auth.us-east-1.amazoncognito.com",
+  "callbackUrls": [
+    "http://localhost:5173/auth/callback"
+  ],
+  "logoutUrls": [
+    "http://localhost:5173/login"
+  ],
+  "supportedIdentityProviders": [
+    "COGNITO"
+  ],
+  "autoConfirmSignUp": true,
+  "preSignUpLambdaArn": "arn:aws:lambda:us-east-1:142517506420:function:socialign-cognito-pre-signup"
+}
