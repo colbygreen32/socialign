@@ -78,3 +78,8 @@ export interface FeedbackReport {
   wentWell: string[];
   couldImprove: string[];
 }
+
+export interface GenerateScenarioRequest {
+  themeHint?: string;
+  difficulty?: Scenario["difficulty"];
+}

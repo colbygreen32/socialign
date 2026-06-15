@@ -1,0 +1,302 @@
+import sharp from "sharp";
+import type { Scenario } from "../shared/types";
+import { matchVoice, type PersonaVoiceMatch } from "./voices";
+import { uploadScenarioImage } from "./s3";
+
+const ttsModelId = "eleven_flash_v2_5";
+export const scenarioImageWidth = 472;
+export const scenarioImageHeight = 1024;
+export const scenarioImageAspectRatio = "9:19.5";
+
+export interface GenerateScenarioOptions {
+  themeHint?: string;
+  difficulty?: Scenario["difficulty"];
+}
+
+export interface GeneratedScenarioDraft {
+  title: string;
+  difficulty: Scenario["difficulty"];
+  userRole: string;
+  aiRole: string;
+  setting: string;
+  goal: string;
+  openingLine: string;
+  successCriteria: string[];
+  persona: PersonaVoiceMatch & {
+    appearance: string;
+    ethnicity?: string;
+  };
+  imagePrompt: string;
+  differentiationNote: string;
+}
+
+interface ExistingScenarioSummary {
+  title: string;
+  userRole: string;
+  aiRole: string;
+  setting: string;
+  goal: string;
+  difficulty: Scenario["difficulty"];
+}
+
+export async function generateScenario(
+  existingScenarios: Scenario[],
+  options: GenerateScenarioOptions = {}
+): Promise<Scenario> {
+  const draft = await generateScenarioDraft(
+    existingScenarios.map(summarizeScenario),
+    options
+  );
+  const id = createScenarioId(draft.title);
+  const usedVoiceIds = existingScenarios.map((scenario) => scenario.voiceId);
+  const voice = matchVoice(draft.persona, usedVoiceIds);
+  const imageBuffer = await generateScenarioImage(draft.imagePrompt);
+  const imageUrl = await uploadScenarioImage(id, imageBuffer);
+
+  return {
+    id,
+    title: draft.title,
+    voiceId: voice.voiceId,
+    ttsModelId,
+    difficulty: draft.difficulty,
+    imageUrl,
+    userRole: draft.userRole,
+    aiRole: draft.aiRole,
+    setting: draft.setting,
+    goal: draft.goal,
+    openingLine: draft.openingLine,
+    successCriteria: draft.successCriteria
+  };
+}
+
+function summarizeScenario(scenario: Scenario): ExistingScenarioSummary {
+  return {
+    title: scenario.title,
+    userRole: scenario.userRole,
+    aiRole: scenario.aiRole,
+    setting: scenario.setting,
+    goal: scenario.goal,
+    difficulty: scenario.difficulty
+  };
+}
+
+export async function generateScenarioDraft(
+  existingScenarios: ExistingScenarioSummary[],
+  options: GenerateScenarioOptions
+): Promise<GeneratedScenarioDraft> {
+  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      model: process.env.OPENAI_MODEL ?? "gpt-5.4-mini",
+      temperature: 0.95,
+      response_format: { type: "json_object" },
+      messages: [
+        {
+          role: "system",
+          content: buildGenerationSystemPrompt()
+        },
+        {
+          role: "user",
+          content: buildGenerationUserPrompt(existingScenarios, options)
+        }
+      ]
+    })
+  });
+
+  if (!response.ok) {
+    throw new Error(`OpenAI scenario generation failed: ${await response.text()}`);
+  }
+
+  const data = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  return parseGeneratedScenarioDraft(data.choices?.[0]?.message?.content ?? "");
+}
+
+function buildGenerationSystemPrompt() {
+  return [
+    "You create original social conversation practice scenarios for Socialign.",
+    "Each scenario is a short spoken role-play where the user practices everyday social skills.",
+    "Invent a distinct AI character the user will talk to. Prioritize diversity across age, gender presentation, ethnicity, background, setting, and social dynamic.",
+    "Avoid repeating or closely mirroring existing scenarios in setting, roles, goals, or social context.",
+    "Return JSON only with keys:",
+    "title, difficulty, userRole, aiRole, setting, goal, openingLine, successCriteria, persona, imagePrompt, differentiationNote.",
+    "persona must include gender (female|male|neutral), ageRange (young|adult|mature), accent (american|british|neutral), appearance (1-2 sentences), and optional ethnicity.",
+    "successCriteria must be an array of exactly 5 short strings.",
+    "openingLine must sound natural when spoken aloud.",
+    "imagePrompt must describe a photorealistic vertical portrait of ONLY the AI character in their environment.",
+    "The portrait must be taller than wide (9:19.5 aspect ratio), like the existing Socialign scenario art: one person facing camera, chest-up or waist-up, environment visible around them, no text, no logos, no extra people."
+  ].join(" ");
+}
+
+function buildGenerationUserPrompt(
+  existingScenarios: ExistingScenarioSummary[],
+  options: GenerateScenarioOptions
+) {
+  const lines = [
+    "Existing scenarios to differentiate from:",
+    JSON.stringify(existingScenarios, null, 2)
+  ];
+
+  if (options.themeHint?.trim()) {
+    lines.push(`User theme hint: ${options.themeHint.trim()}`);
+  }
+
+  if (options.difficulty) {
+    lines.push(`Preferred difficulty: ${options.difficulty}`);
+  } else {
+    lines.push("Choose an appropriate difficulty: easy, medium, or hard.");
+  }
+
+  lines.push(
+    "Create one fresh scenario that feels meaningfully different from the existing list.",
+    "Pick a persona that increases overall diversity across the catalog."
+  );
+
+  return lines.join("\n\n");
+}
+
+export function parseGeneratedScenarioDraft(content: string): GeneratedScenarioDraft {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    throw new Error("OpenAI scenario generation returned invalid JSON.");
+  }
+
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error("OpenAI scenario generation returned an empty object.");
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const persona = record.persona;
+  if (!persona || typeof persona !== "object") {
+    throw new Error("Generated scenario is missing persona details.");
+  }
+
+  const personaRecord = persona as Record<string, unknown>;
+  const gender = personaRecord.gender;
+  const ageRange = personaRecord.ageRange;
+  const appearance = personaRecord.appearance;
+
+  if (gender !== "female" && gender !== "male" && gender !== "neutral") {
+    throw new Error("Generated persona has an invalid gender.");
+  }
+
+  if (ageRange !== "young" && ageRange !== "adult" && ageRange !== "mature") {
+    throw new Error("Generated persona has an invalid age range.");
+  }
+
+  if (typeof appearance !== "string" || !appearance.trim()) {
+    throw new Error("Generated persona is missing appearance details.");
+  }
+
+  const accent = personaRecord.accent;
+  const parsedAccent =
+    accent === "american" || accent === "british" || accent === "neutral" ? accent : undefined;
+
+  const difficulty = record.difficulty;
+  if (difficulty !== "easy" && difficulty !== "medium" && difficulty !== "hard") {
+    throw new Error("Generated scenario has an invalid difficulty.");
+  }
+
+  const successCriteria = record.successCriteria;
+  if (!Array.isArray(successCriteria) || successCriteria.length !== 5) {
+    throw new Error("Generated scenario must include exactly 5 success criteria.");
+  }
+
+  const strings = ["title", "userRole", "aiRole", "setting", "goal", "openingLine", "imagePrompt", "differentiationNote"];
+  for (const key of strings) {
+    if (typeof record[key] !== "string" || !String(record[key]).trim()) {
+      throw new Error(`Generated scenario is missing ${key}.`);
+    }
+  }
+
+  return {
+    title: String(record.title).trim(),
+    difficulty,
+    userRole: String(record.userRole).trim(),
+    aiRole: String(record.aiRole).trim(),
+    setting: String(record.setting).trim(),
+    goal: String(record.goal).trim(),
+    openingLine: String(record.openingLine).trim(),
+    successCriteria: successCriteria.map((item) => String(item).trim()),
+    persona: {
+      gender,
+      ageRange,
+      accent: parsedAccent,
+      appearance: appearance.trim(),
+      ethnicity: typeof personaRecord.ethnicity === "string" ? personaRecord.ethnicity.trim() : undefined
+    },
+    imagePrompt: String(record.imagePrompt).trim(),
+    differentiationNote: String(record.differentiationNote).trim()
+  };
+}
+
+export function createScenarioId(title: string) {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  const suffix = Math.random().toString(36).slice(2, 8);
+  return `${slug || "scenario"}-${suffix}`;
+}
+
+export function buildScenarioImagePrompt(imagePrompt: string) {
+  return [
+    imagePrompt,
+    "Vertical portrait composition with a 9:19.5 aspect ratio (taller than wide).",
+    "Photorealistic conversational portrait of exactly one person facing the camera, chest-up, in a setting that matches the scenario.",
+    "Match the look of existing Socialign scenario art: natural lighting, realistic skin tones, soft background context, no text, no logos, no watermark, no extra people."
+  ].join(" ");
+}
+
+export async function generateScenarioImage(imagePrompt: string): Promise<Buffer> {
+  const response = await fetch("https://api.openai.com/v1/images/generations", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      model: process.env.OPENAI_IMAGE_MODEL ?? "gpt-image-1",
+      prompt: buildScenarioImagePrompt(imagePrompt),
+      n: 1,
+      size: "1024x1536"
+    })
+  });
+
+  if (!response.ok) {
+    throw new Error(`OpenAI image generation failed: ${await response.text()}`);
+  }
+
+  const data = (await response.json()) as {
+    data?: Array<{ b64_json?: string; url?: string }>;
+  };
+
+  const image = data.data?.[0];
+  if (!image) {
+    throw new Error("OpenAI image generation returned no image.");
+  }
+
+  let sourceBuffer: Buffer;
+  if (image.b64_json) {
+    sourceBuffer = Buffer.from(image.b64_json, "base64");
+  } else if (image.url) {
+    const imageResponse = await fetch(image.url);
+    if (!imageResponse.ok) {
+      throw new Error("Could not download generated scenario image.");
+    }
+    sourceBuffer = Buffer.from(await imageResponse.arrayBuffer());
+  } else {
+    throw new Error("OpenAI image generation returned no image data.");
+  }
+
+  return sharp(sourceBuffer)
+    .resize(scenarioImageWidth, scenarioImageHeight, { fit: "cover", position: "centre" })
+    .png({ compressionLevel: 9 })
+    .toBuffer();
+}

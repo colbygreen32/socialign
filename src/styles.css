@@ -53,6 +53,7 @@ button {
   background: #ffffff;
   color: #17201c;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -1089,6 +1090,149 @@ h2 {
   }
 
   .category-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.home-create-link {
+  display: inline-flex;
+  margin-top: 12px;
+  color: #2f5d45;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.home-create-link:hover {
+  text-decoration: underline;
+}
+
+.create-shell {
+  min-height: 100vh;
+  padding: 32px;
+  display: grid;
+  gap: 24px;
+}
+
+.create-intro h1 {
+  margin: 0 0 8px;
+  font-size: 2rem;
+}
+
+.create-lead {
+  max-width: 720px;
+  margin: 0 0 16px;
+  color: #4d5c52;
+  line-height: 1.5;
+}
+
+.create-intro .create-panel {
+  max-width: 720px;
+}
+
+.create-panel,
+.create-preview {
+  background: #ffffff;
+  border: 1px solid #d8e0d3;
+  border-radius: 20px;
+  padding: 24px;
+}
+
+.create-field {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.create-field span {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #4d5c52;
+}
+
+.create-field textarea,
+.create-field select {
+  width: 100%;
+  border: 1px solid #c8d1c5;
+  border-radius: 12px;
+  padding: 12px 14px;
+  font: inherit;
+  background: #fbfdf9;
+}
+
+.create-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.create-actions .primary-action {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.create-status,
+.create-error {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-top: 20px;
+  padding: 16px;
+  border-radius: 14px;
+}
+
+.create-status {
+  background: #f2f7f0;
+}
+
+.create-status p,
+.create-error p {
+  margin: 4px 0 0;
+  color: #4d5c52;
+}
+
+.create-error {
+  background: #fff1f0;
+  color: #7a2b24;
+}
+
+.create-preview {
+  display: grid;
+  grid-template-columns: minmax(280px, 1.2fr) minmax(280px, 1fr);
+  gap: 24px;
+}
+
+.create-preview-art {
+  display: flex;
+  justify-content: center;
+}
+
+.create-preview-art-image {
+  display: block;
+  width: 100%;
+  max-width: 280px;
+  height: auto;
+  border: 1px solid #dbe1d9;
+  border-radius: 16px;
+  background: #eef3ed;
+}
+
+.create-preview-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.create-preview-heading h2 {
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  .create-preview {
     grid-template-columns: 1fr;
   }
 }

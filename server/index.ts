@@ -4,8 +4,9 @@ import multer from "multer";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildFeedbackPrompt, buildRolePlayPrompt, MAX_USER_TURNS, parseFeedbackJson } from "./prompts";
-import { getScenarioById, listScenarios } from "./scenarios";
-import type { ConversationMessage, FeedbackReport, OpeningResponse, TurnResponse, WordTiming } from "../shared/types";
+import { generateScenario } from "./generate-scenario";
+import { getScenarioById, insertScenario, listScenarios } from "./scenarios";
+import type { ConversationMessage, FeedbackReport, OpeningResponse, Scenario, TurnResponse, WordTiming } from "../shared/types";
 
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } });
@@ -17,6 +18,36 @@ app.get("/api/scenarios", async (_req, res) => {
   try {
     const scenarios = await listScenarios();
     return res.json(scenarios);
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+app.get("/api/scenarios/:id", async (req, res) => {
+  try {
+    const scenario = await getScenarioById(req.params.id);
+    if (!scenario) {
+      return res.status(404).json({ error: "Scenario not found." });
+    }
+
+    return res.json(scenario);
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+app.post("/api/scenarios/generate", async (req, res) => {
+  try {
+    requireEnv(["OPENAI_API_KEY"]);
+
+    const existingScenarios = await listScenarios();
+    const themeHint = stringField(req.body.themeHint);
+    const difficulty = parseDifficulty(req.body.difficulty);
+
+    const scenario = await generateScenario(existingScenarios, { themeHint, difficulty });
+    await insertScenario(scenario);
+
+    return res.status(201).json(scenario);
   } catch (error) {
     return handleError(res, error);
   }
@@ -140,6 +171,13 @@ function requireEnv(names: string[]) {
 
 function stringField(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function parseDifficulty(value: unknown): Scenario["difficulty"] | undefined {
+  if (value === "easy" || value === "medium" || value === "hard") {
+    return value;
+  }
+  return undefined;
 }
 
 function parseHistory(value: unknown): ConversationMessage[] {

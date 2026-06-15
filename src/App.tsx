@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import type {
   ConversationMessage,
   FeedbackReport,
@@ -8,6 +9,7 @@ import type {
   TurnResponse,
   WordTiming
 } from "../shared/types";
+import { DifficultyChip, ScenarioArt } from "./scenario-ui";
 
 type FeedbackCategoryKey = keyof FeedbackReport["categories"];
 
@@ -21,8 +23,10 @@ const MIN_RECORDING_MS = 900;
 const NO_SPEECH_TIMEOUT_MS = 10000;
 
 export default function App() {
-  const [scenarios, setScenarios] = useState<Scenario[]>([]);
-  const [selectedScenarioId, setSelectedScenarioId] = useState<string>("");
+  const { scenarioId = "" } = useParams();
+  const navigate = useNavigate();
+  const [scenario, setScenario] = useState<Scenario | null>(null);
+  const [scenarioLoading, setScenarioLoading] = useState(true);
   const [history, setHistory] = useState<ConversationMessage[]>(emptyHistory);
   const [sessionState, setSessionState] = useState<SessionState>("idle");
   const [feedback, setFeedback] = useState<FeedbackReport | null>(null);
@@ -43,22 +47,41 @@ export default function App() {
   const lastSpeechAtRef = useRef(0);
   const recordingStartedAtRef = useRef(0);
 
-  const selectedScenario = useMemo(
-    () => scenarios.find((scenario) => scenario.id === selectedScenarioId),
-    [scenarios, selectedScenarioId]
-  );
+  const selectedScenario = scenario;
 
   useEffect(() => {
-    fetch("/api/scenarios")
-      .then((response) => response.json())
-      .then((data: Scenario[]) => {
-        setScenarios(data);
+    if (!scenarioId) {
+      setScenario(null);
+      setScenarioLoading(false);
+      return;
+    }
+
+    setScenarioLoading(true);
+    setError("");
+
+    fetch(`/api/scenarios/${scenarioId}`)
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error(response.status === 404 ? "Scenario not found." : await readApiError(response));
+        }
+
+        return response.json() as Promise<Scenario>;
       })
-      .catch(() => {
-        setError("Could not load practice scenarios. Check that the API server is running.");
+      .then((data) => {
+        setScenario(data);
+        setScenarioLoading(false);
+      })
+      .catch((loadError) => {
+        setScenario(null);
+        setScenarioLoading(false);
+        setError(loadError instanceof Error ? loadError.message : "Could not load this scenario.");
         setSessionState("error");
       });
-  }, []);
+  }, [scenarioId]);
+
+  useEffect(() => {
+    resetSession();
+  }, [scenarioId]);
 
   useEffect(() => {
     historyRef.current = history;
@@ -327,14 +350,9 @@ export default function App() {
     setSessionState("idle");
   }
 
-  function chooseScenario(scenarioId: string) {
-    resetSession();
-    setSelectedScenarioId(scenarioId);
-  }
-
   function returnHome() {
     resetSession();
-    setSelectedScenarioId("");
+    navigate("/");
   }
 
   function setConversationHistory(nextHistory: ConversationMessage[]) {
@@ -473,36 +491,30 @@ export default function App() {
     }
   }
 
-  if (!selectedScenarioId) {
+  if (scenarioLoading) {
     return (
-      <main className="home-shell">
-        <section className="home-header">
-          <p className="eyebrow">Socialign</p>
-          <h1>Choose a practice scenario</h1>
+      <main className="app-shell">
+        <section className="conversation-panel" aria-label="Loading scenario">
+          <div className="session-loading" role="status" aria-live="polite">
+            <span className="spinner session-loading-spinner" aria-hidden="true" />
+            <span className="session-loading-title">Loading scenario</span>
+          </div>
         </section>
+      </main>
+    );
+  }
 
-        <section className="scenario-grid" aria-label="Scenario selection">
-          {scenarios.map((scenario) => (
-            <button className="home-scenario-card" key={scenario.id} onClick={() => chooseScenario(scenario.id)} type="button">
-              <ScenarioArt scenario={scenario} variant="card" />
-              <div className="home-scenario-body">
-                <div className="home-scenario-card-header">
-                  <span>{scenario.title}</span>
-                  <DifficultyChip difficulty={scenario.difficulty} />
-                </div>
-                <div className="home-scenario-copy">
-                  <div className="scenario-copy-block">
-                    <span>Scenario</span>
-                    <p>{scenario.setting}</p>
-                  </div>
-                  <div className="scenario-copy-block">
-                    <span>Goal</span>
-                    <p>{scenario.goal}</p>
-                  </div>
-                </div>
-              </div>
-            </button>
-          ))}
+  if (!selectedScenario) {
+    return (
+      <main className="app-shell">
+        <section className="conversation-panel" aria-label="Scenario unavailable">
+          <div className="empty-state">
+            <span>{error || "Scenario not found"}</span>
+            <p>This practice scenario may have been removed or the link is incorrect.</p>
+            <Link className="primary-action" to="/">
+              Back to scenarios
+            </Link>
+          </div>
         </section>
       </main>
     );
@@ -513,34 +525,32 @@ export default function App() {
       <section className="scenario-bar" aria-label="Scenario selection">
         <div className="scenario-bar-heading">
           <p className="eyebrow">Socialign</p>
-          <h1>{selectedScenario?.title ?? "Loading scenario"}</h1>
+          <h1>{selectedScenario.title}</h1>
         </div>
 
         <button className="scenario-card selected" onClick={returnHome} type="button">
-          <span>{selectedScenario?.title ?? "Scenario"}</span>
-          <DifficultyChip difficulty={selectedScenario?.difficulty ?? "easy"} />
+          <span>{selectedScenario.title}</span>
+          <DifficultyChip difficulty={selectedScenario.difficulty} />
           <small>Change scenario</small>
         </button>
 
-        {selectedScenario ? (
-          <div className="scenario-detail">
-            <div className="scenario-copy-block">
-              <span>Scenario</span>
-              <p>{selectedScenario.setting}</p>
-            </div>
-            <div className="scenario-copy-block">
-              <span>Goal</span>
-              <p>{selectedScenario.goal}</p>
-            </div>
+        <div className="scenario-detail">
+          <div className="scenario-copy-block">
+            <span>Scenario</span>
+            <p>{selectedScenario.setting}</p>
           </div>
-        ) : null}
+          <div className="scenario-copy-block">
+            <span>Goal</span>
+            <p>{selectedScenario.goal}</p>
+          </div>
+        </div>
       </section>
 
       <section className={`conversation-panel ${feedback ? "complete" : ""}`} aria-label="Socialign practice session">
         <header className="conversation-header">
           <div>
             <p className="eyebrow">Practice session</p>
-            <h2>{feedback ? "Communication Feedback" : selectedScenario?.title ?? "Loading scenario"}</h2>
+            <h2>{feedback ? "Communication Feedback" : selectedScenario.title}</h2>
           </div>
           <div className="turn-pill">
             {Math.min(completedUserTurns, MAX_USER_TURNS)} / {MAX_USER_TURNS} turns
@@ -552,7 +562,7 @@ export default function App() {
         ) : (
           <>
             <div className="session-stage">
-              {selectedScenario ? <ScenarioArt scenario={selectedScenario} variant="session" /> : null}
+              <ScenarioArt scenario={selectedScenario} variant="session" />
               <div className="transcript-window" ref={transcriptWindowRef}>
               {sessionState === "scoring" ? (
                 <div className="session-loading" role="status" aria-live="polite">
@@ -567,7 +577,7 @@ export default function App() {
                   <span>Ready when you are</span>
                   <p>Start the session, speak naturally, and pause when you are done.</p>
                   {sessionState === "idle" ? (
-                    <button className="primary-action" type="button" onClick={startSession} disabled={!selectedScenario}>
+                    <button className="primary-action" type="button" onClick={startSession}>
                       Start session
                     </button>
                   ) : null}
@@ -680,29 +690,6 @@ function drawIdleWaveform(canvas: HTMLCanvasElement) {
   context.moveTo(0, height / 2);
   context.lineTo(width, height / 2);
   context.stroke();
-}
-
-function DifficultyChip({ difficulty }: { difficulty: Scenario["difficulty"] }) {
-  return <strong className={`difficulty-chip ${difficulty}`}>{difficulty}</strong>;
-}
-
-function ScenarioArt({ scenario, variant }: { scenario: Scenario; variant: "card" | "session" }) {
-  const className = `scenario-art scenario-art-${variant}`;
-
-  const media = scenario.imageUrl ? (
-    <img alt="" className={className} src={scenario.imageUrl} />
-  ) : (
-    <div aria-hidden="true" className={`${className} scenario-art-placeholder`}>
-      <span className="scenario-art-placeholder-icon">◌</span>
-      <span className="scenario-art-placeholder-label">Scenario</span>
-    </div>
-  );
-
-  if (variant === "session") {
-    return <div className="scenario-art-frame">{media}</div>;
-  }
-
-  return media;
 }
 
 function FeedbackPanel({

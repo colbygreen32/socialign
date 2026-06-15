@@ -16,3 +16,9 @@ export async function getScenarioById(id: string): Promise<Scenario | undefined>
   const scenario = await db.collection<Scenario>(collectionName).findOne({ id });
   return scenario ?? undefined;
 }
+
+export async function insertScenario(scenario: Scenario): Promise<Scenario> {
+  const db = await getDb();
+  await db.collection<Scenario>(collectionName).updateOne({ id: scenario.id }, { $set: scenario }, { upsert: true });
+  return scenario;
+}
