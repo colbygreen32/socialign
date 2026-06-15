@@ -96,6 +96,11 @@ export interface FeedbackReport {
   couldImprove: string[];
 }
 
+export interface ScenarioDetailResponse {
+  scenario: Scenario;
+  bestConversation: Conversation | null;
+}
+
 export interface GenerateScenarioRequest {
   themeHint?: string;
   difficulty?: Scenario["difficulty"];

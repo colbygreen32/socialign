@@ -17,17 +17,17 @@ export function BestScoreRing({ score }: { score?: number | null }) {
       role="img"
     >
       <svg aria-hidden="true" className="best-score-ring-svg" viewBox="0 0 36 36">
-        <circle className="best-score-ring-track" cx="18" cy="18" fill="none" r="15.9155" strokeWidth="3" />
+        <circle className="best-score-ring-track" cx="18" cy="18" fill="none" r="16.2" strokeWidth="2.8" />
         <circle
           className="best-score-ring-progress"
           cx="18"
           cy="18"
           fill="none"
           pathLength="100"
-          r="15.9155"
+          r="16.2"
           strokeDasharray={`${hasScore ? progress : 0} 100`}
           strokeLinecap="round"
-          strokeWidth="3"
+          strokeWidth="2.8"
           transform="rotate(-90 18 18)"
         />
       </svg>

@@ -243,23 +243,24 @@ button {
 
 .best-score-ring {
   position: absolute;
-  right: 6px;
-  bottom: 6px;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
   display: grid;
   place-items: center;
   width: 44px;
   height: 44px;
-  border: 2px solid #ffffff;
   border-radius: 999px;
-  background: #ffffff;
-  box-shadow: 0 2px 10px rgba(23, 32, 28, 0.14);
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 2px 8px rgba(23, 32, 28, 0.16);
+  transform: translate(24%, 28%);
 }
 
 .best-score-ring-svg {
   position: absolute;
-  inset: 2px;
-  width: calc(100% - 4px);
-  height: calc(100% - 4px);
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .best-score-ring-track {
@@ -470,7 +471,7 @@ button {
 
 .scenario-bar {
   display: grid;
-  grid-template-columns: minmax(170px, 240px) minmax(220px, 340px) minmax(0, 1fr);
+  grid-template-columns: minmax(220px, 340px) minmax(0, 1fr);
   align-items: stretch;
   gap: 12px;
   padding: 12px;
@@ -479,10 +480,23 @@ button {
   color: #f8fbf2;
 }
 
-.scenario-bar-heading {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+.app-logo {
+  align-self: flex-start;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #17201c;
+  font: inherit;
+  font-size: 1.85rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  cursor: pointer;
+  text-align: left;
+}
+
+.app-logo:hover {
+  color: #3f7f67;
 }
 
 .eyebrow {
@@ -891,7 +905,7 @@ h2 {
 
 .category-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   grid-template-rows: auto auto 1fr auto;
   gap: 10px;
   align-items: stretch;
@@ -962,6 +976,23 @@ h2 {
 .tip-chip:hover {
   background: #e2f3ea;
   color: #17201c;
+}
+
+.filler-chip {
+  padding: 4px 10px;
+  border: 1px solid #f0c89a;
+  border-radius: 999px;
+  background: #fff4e8;
+  color: #9a5b14;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.filler-chip:hover {
+  background: #ffe8d1;
+  color: #7a460f;
 }
 
 .feedback-summary {

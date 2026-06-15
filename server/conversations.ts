@@ -14,6 +14,19 @@ export async function listConversationsByUserId(userId: string): Promise<Convers
   return db.collection<Conversation>(collectionName).find({ userId }).sort({ startedAt: -1 }).toArray();
 }
 
+export async function getBestCompletedConversationForScenario(
+  userId: string,
+  scenarioId: string
+): Promise<Conversation | undefined> {
+  const db = await getDb();
+  const conversation = await db.collection<Conversation>(collectionName).findOne(
+    { userId, scenarioId, status: "completed", feedback: { $ne: null }, overallScore: { $ne: null } },
+    { sort: { overallScore: -1, completedAt: -1 } }
+  );
+
+  return conversation ?? undefined;
+}
+
 export async function getBestScoresByScenarioForUserId(userId: string): Promise<Record<string, number>> {
   const db = await getDb();
   const results = await db

@@ -1,4 +1,5 @@
 import type { CategoryTip, ConversationMessage, FeedbackReport, FillerOccurrence, Scenario } from "../shared/types";
+import { fluencyWithFillerDeduction } from "../shared/fluency";
 
 const FILLER_REGEX =
   /\b(u+m+|u+h+|e+r+m*|a+h+|h+m+|m+h+m+|like|you know|sort of|kind of|basically|actually|literally|i guess)\b/gi;
@@ -73,9 +74,9 @@ export function buildFeedbackPrompt(scenario: Scenario, history: ConversationMes
         "Score categories as follows: " +
         "goal = how fully the user accomplished the scenario goal and success criteria; penalize surface-level or incomplete answers that leave key parts unfinished. " +
         "warmth = context-appropriate warmth and connection for this scenario, not maximum friendliness in every case. " +
-        "fluency = smooth, clear delivery that is easy to follow and well-paced. " +
+        "fluency = smooth, clear delivery that is easy to follow and well-paced, including limited filler and disfluency language; use the deterministic filler list when judging fluency impact. " +
         "concision = right-sized responses without unnecessary words, repetition, or over-explaining; this is separate from goal completion. " +
-        "fillerWords = use of filler and disfluency language; the deterministic filler list is provided but score based on overall impact. " +
+        "fillerWords = coaching notes and tips for detected filler/disfluency; fluency is adjusted separately by filler count after scoring. " +
         "wentWell must contain 2-3 short, specific bullet points about what the user did well in the transcript. " +
         "couldImprove must contain 2-3 short, specific bullet points about what the user could improve next time. " +
         "Scores must be on a 0.0-10.0 scale and use one decimal place, for example 7.4 or 9.1."
@@ -134,39 +135,44 @@ export function fallbackFeedback(scenario: Scenario, history: ConversationMessag
   const fillerPenalty = Math.min(2.5, fillers.length * 0.5);
   const tips = buildScenarioFallbackTips(scenario, fillers);
 
+  const fillerOccurrences = extractFillerOccurrences(history);
+
   return {
     overallScore: toOneDecimal(7.2 - Math.min(1.2, fillerPenalty / 2)),
-    categories: {
-      goal: {
-        score: 7.0,
-        note: "Some parts of the scenario goal were addressed, but important pieces were left unfinished or too surface-level.",
-        tips: tips.goal
+    categories: mergeFluencyWithFillerWords(
+      {
+        goal: {
+          score: 7.0,
+          note: "Some parts of the scenario goal were addressed, but important pieces were left unfinished or too surface-level.",
+          tips: tips.goal
+        },
+        warmth: {
+          score: 7.2,
+          note: "There was some connection, but the tone could better match what this scenario called for.",
+          tips: tips.warmth
+        },
+        fluency: {
+          score: 7.4,
+          note: "Your ideas came through, but smoother pacing and clearer phrasing would help.",
+          tips: tips.fluency
+        },
+        concision: {
+          score: 7.4,
+          note: "Keep each turn focused on what moves the conversation forward without extra repetition.",
+          tips: tips.concision
+        },
+        fillerWords: {
+          score: 8.2,
+          note: fillers.length
+            ? `Watch for repeated filler terms such as ${fillers.slice(0, 3).join(", ")}.`
+            : "No obvious filler terms were detected in the transcript.",
+          tips: tips.fillerWords
+        }
       },
-      warmth: {
-        score: 7.2,
-        note: "There was some connection, but the tone could better match what this scenario called for.",
-        tips: tips.warmth
-      },
-      fluency: {
-        score: toOneDecimal(7.4 - Math.min(1.5, fillerPenalty)),
-        note: "Your ideas came through, but smoother pacing and clearer phrasing would help.",
-        tips: tips.fluency
-      },
-      concision: {
-        score: 7.4,
-        note: "Keep each turn focused on what moves the conversation forward without extra repetition.",
-        tips: tips.concision
-      },
-      fillerWords: {
-        score: toOneDecimal(8.2 - fillerPenalty),
-        note: fillers.length
-          ? `Watch for repeated filler terms such as ${fillers.slice(0, 3).join(", ")}.`
-          : "No obvious filler terms were detected in the transcript.",
-        tips: tips.fillerWords
-      }
-    },
+      fillerOccurrences
+    ),
     detectedFillers: fillers,
-    fillerOccurrences: extractFillerOccurrences(history),
+    fillerOccurrences,
     wentWell: tips.wentWell,
     couldImprove: tips.couldImprove
   };
@@ -508,13 +514,16 @@ export function parseFeedbackJson(raw: string, history: ConversationMessage[], s
       const normalized: FeedbackReport = {
         ...parsed,
         overallScore: normalizeScore(parsed.overallScore),
-        categories: {
-          goal: normalizeCategory(parsed.categories.goal),
-          warmth: normalizeCategory(parsed.categories.warmth),
-          fluency: normalizeCategory(parsed.categories.fluency),
-          concision: normalizeCategory(parsed.categories.concision),
-          fillerWords: normalizeCategory(parsed.categories.fillerWords)
-        },
+        categories: mergeFluencyWithFillerWords(
+          {
+            goal: normalizeCategory(parsed.categories.goal),
+            warmth: normalizeCategory(parsed.categories.warmth),
+            fluency: normalizeCategory(parsed.categories.fluency),
+            concision: normalizeCategory(parsed.categories.concision),
+            fillerWords: normalizeCategory(parsed.categories.fillerWords)
+          },
+          extractFillerOccurrences(history)
+        ),
         wentWell: normalizeBulletList(parsed.wentWell, 3),
         couldImprove: normalizeBulletList(parsed.couldImprove, 3),
         detectedFillers: mergeFillers(
@@ -541,6 +550,16 @@ export function parseFeedbackJson(raw: string, history: ConversationMessage[], s
 
   console.warn(`[feedback] Using fallback for "${scenario.id}": missing required fields`);
   return fallbackFeedback(scenario, history);
+}
+
+function mergeFluencyWithFillerWords(
+  categories: FeedbackReport["categories"],
+  fillerOccurrences: FillerOccurrence[]
+): FeedbackReport["categories"] {
+  return {
+    ...categories,
+    fluency: fluencyWithFillerDeduction(categories.fluency, categories.fillerWords, fillerOccurrences)
+  };
 }
 
 function stripJsonMarkdown(raw: string) {

@@ -4,13 +4,28 @@ import multer from "multer";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireAuth } from "./auth";
-import { buildConversation, completeConversation, getBestScoresByScenarioForUserId, insertConversation, updateConversationTranscript } from "./conversations";
+import {
+  buildConversation,
+  completeConversation,
+  getBestScoresByScenarioForUserId,
+  getBestCompletedConversationForScenario,
+  insertConversation,
+  updateConversationTranscript
+} from "./conversations";
 import { buildFeedbackPrompt, buildRolePlayPrompt, MAX_USER_TURNS, parseFeedbackJson } from "./prompts";
 import { generateScenario } from "./generate-scenario";
 import { getScenarioById, insertScenario, listScenarios } from "./scenarios";
 import { getElevenLabsVoiceId } from "./voice-profiles";
 import { getOrCreateUserFromAuth } from "./users";
-import type { ConversationMessage, FeedbackReport, OpeningResponse, Scenario, TurnResponse, WordTiming } from "../shared/types";
+import type {
+  ConversationMessage,
+  FeedbackReport,
+  OpeningResponse,
+  Scenario,
+  ScenarioDetailResponse,
+  TurnResponse,
+  WordTiming
+} from "../shared/types";
 
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } });
@@ -55,12 +70,23 @@ app.get("/api/scenarios", async (req, res) => {
 
 app.get("/api/scenarios/:id", async (req, res) => {
   try {
+    if (!req.auth) {
+      return res.status(401).json({ error: "Authentication required." });
+    }
+
     const scenario = await getScenarioById(req.params.id);
     if (!scenario) {
       return res.status(404).json({ error: "Scenario not found." });
     }
 
-    return res.json(scenario);
+    const user = await getOrCreateUserFromAuth(req.auth);
+    const bestConversation = await getBestCompletedConversationForScenario(user.id, scenario.id);
+    const response: ScenarioDetailResponse = {
+      scenario,
+      bestConversation: bestConversation ?? null
+    };
+
+    return res.json(response);
   } catch (error) {
     return handleError(res, error);
   }

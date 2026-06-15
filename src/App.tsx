@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type {
+  Conversation,
   ConversationMessage,
   FeedbackReport,
   FillerOccurrence,
   OpeningResponse,
   Scenario,
+  ScenarioDetailResponse,
   TurnResponse,
   WordTiming
 } from "../shared/types";
@@ -27,6 +29,7 @@ export default function App() {
   const { scenarioId = "" } = useParams();
   const navigate = useNavigate();
   const [scenario, setScenario] = useState<Scenario | null>(null);
+  const [bestConversation, setBestConversation] = useState<Conversation | null>(null);
   const [scenarioLoading, setScenarioLoading] = useState(true);
   const [history, setHistory] = useState<ConversationMessage[]>(emptyHistory);
   const [sessionState, setSessionState] = useState<SessionState>("idle");
@@ -50,6 +53,12 @@ export default function App() {
   const conversationIdRef = useRef<string | null>(null);
 
   const selectedScenario = scenario;
+  const showingPreviousResults = sessionState === "idle" && !feedback && Boolean(bestConversation?.feedback);
+  const showingResults = Boolean(feedback) || showingPreviousResults;
+  const previousFeedback = bestConversation?.feedback ?? null;
+  const previousHistory = bestConversation?.transcript ?? emptyHistory;
+  const hideConversationHeader =
+    showingPreviousResults || (!feedback && sessionState === "idle" && history.length === 0);
 
   useEffect(() => {
     if (!scenarioId) {
@@ -67,10 +76,11 @@ export default function App() {
           throw new Error(response.status === 404 ? "Scenario not found." : await readApiError(response));
         }
 
-        return response.json() as Promise<Scenario>;
+        return response.json() as Promise<ScenarioDetailResponse>;
       })
       .then((data) => {
-        setScenario(data);
+        setScenario(data.scenario);
+        setBestConversation(data.bestConversation);
         setScenarioLoading(false);
       })
       .catch((loadError) => {
@@ -337,6 +347,21 @@ export default function App() {
 
     setFeedback((await response.json()) as FeedbackReport);
     setSessionState("complete");
+    await refreshBestConversation();
+  }
+
+  async function refreshBestConversation() {
+    if (!scenarioId) {
+      return;
+    }
+
+    const response = await authFetch(`/api/scenarios/${scenarioId}`);
+    if (!response.ok) {
+      return;
+    }
+
+    const data = (await response.json()) as ScenarioDetailResponse;
+    setBestConversation(data.bestConversation);
   }
 
   function resetSession() {
@@ -529,13 +554,12 @@ export default function App() {
   }
 
   return (
-    <main className={`app-shell ${feedback ? "scoring" : ""}`}>
-      <section className="scenario-bar" aria-label="Scenario selection">
-        <div className="scenario-bar-heading">
-          <p className="eyebrow">Socialign</p>
-          <h1>{selectedScenario.title}</h1>
-        </div>
+    <main className={`app-shell ${showingResults ? "scoring" : ""}`}>
+      <button className="app-logo" onClick={returnHome} type="button">
+        Socialign
+      </button>
 
+      <section className="scenario-bar" aria-label="Scenario selection">
         <button className="scenario-card selected" onClick={returnHome} type="button">
           <span>{selectedScenario.title}</span>
           <DifficultyChip difficulty={selectedScenario.difficulty} />
@@ -554,16 +578,18 @@ export default function App() {
         </div>
       </section>
 
-      <section className={`conversation-panel ${feedback ? "complete" : ""}`} aria-label="Socialign practice session">
-        <header className="conversation-header">
-          <div>
-            <p className="eyebrow">Practice session</p>
-            <h2>{feedback ? "Communication Feedback" : selectedScenario.title}</h2>
-          </div>
-          <div className="turn-pill">
-            {Math.min(completedUserTurns, MAX_USER_TURNS)} / {MAX_USER_TURNS} turns
-          </div>
-        </header>
+      <section className={`conversation-panel ${showingResults ? "complete" : ""}`} aria-label="Socialign practice session">
+        {!hideConversationHeader ? (
+          <header className="conversation-header">
+            <div>
+              <p className="eyebrow">Practice session</p>
+              <h2>{feedback ? "Communication Feedback" : selectedScenario.title}</h2>
+            </div>
+            <div className="turn-pill">
+              {Math.min(completedUserTurns, MAX_USER_TURNS)} / {MAX_USER_TURNS} turns
+            </div>
+          </header>
+        ) : null}
 
         {feedback ? (
           <FeedbackPanel
@@ -572,6 +598,16 @@ export default function App() {
             history={history}
             onReset={resetSession}
             onPickDifferentPrompt={returnHome}
+            primaryActionLabel="Practice again"
+          />
+        ) : showingPreviousResults && previousFeedback ? (
+          <FeedbackPanel
+            aiRole={selectedScenario.aiRole}
+            feedback={previousFeedback}
+            history={previousHistory}
+            onReset={startSession}
+            onPickDifferentPrompt={returnHome}
+            primaryActionLabel="Start new session"
           />
         ) : (
           <>
@@ -711,19 +747,21 @@ function FeedbackPanel({
   feedback,
   history,
   onReset,
-  onPickDifferentPrompt
+  onPickDifferentPrompt,
+  primaryActionLabel = "Practice again"
 }: {
   aiRole: string;
   feedback: FeedbackReport;
   history: ConversationMessage[];
   onReset: () => void;
   onPickDifferentPrompt: () => void;
+  primaryActionLabel?: string;
 }) {
   const [showFillerModal, setShowFillerModal] = useState(false);
   const [showTranscriptModal, setShowTranscriptModal] = useState(false);
   const [activeCategoryTips, setActiveCategoryTips] = useState<FeedbackCategoryKey | null>(null);
   const hasFillers = feedback.fillerOccurrences.length > 0;
-  const categoryOrder: FeedbackCategoryKey[] = ["goal", "warmth", "fluency", "concision", "fillerWords"];
+  const categoryOrder: FeedbackCategoryKey[] = ["goal", "warmth", "fluency", "concision"];
 
   return (
     <section className="feedback-panel" aria-label="Communication feedback">
@@ -756,9 +794,9 @@ function FeedbackPanel({
                   Tips · {category.tips.length}
                 </button>
               ) : null}
-              {name === "fillerWords" && hasFillers ? (
-                <button className="text-button" type="button" onClick={() => setShowFillerModal(true)}>
-                  View in transcript
+              {name === "fluency" && hasFillers ? (
+                <button className="filler-chip" type="button" onClick={() => setShowFillerModal(true)}>
+                  Fillers · {feedback.fillerOccurrences.length}
                 </button>
               ) : null}
             </div>
@@ -795,7 +833,7 @@ function FeedbackPanel({
           Pick a different prompt
         </button>
         <button className="primary-action" type="button" onClick={onReset}>
-          Practice again
+          {primaryActionLabel}
         </button>
       </div>
 
@@ -806,7 +844,11 @@ function FeedbackPanel({
       {activeCategoryTips ? (
         <CategoryTipsModal
           categoryName={activeCategoryTips}
-          tips={feedback.categories[activeCategoryTips].tips}
+          tips={
+            activeCategoryTips === "fluency"
+              ? feedback.categories.fluency.tips
+              : feedback.categories[activeCategoryTips].tips
+          }
           onClose={() => setActiveCategoryTips(null)}
         />
       ) : null}

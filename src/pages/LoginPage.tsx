@@ -1,5 +1,5 @@
 import { FormEvent, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import {
   autoSignIn,
   confirmResetPassword,
@@ -12,12 +12,23 @@ import { configureAmplify } from "../auth/amplify";
 import { useAuth } from "../auth/AuthProvider";
 import SocialAuthButtons from "../components/SocialAuthButtons";
 
+function isAlreadySignedInError(error: unknown) {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+
+  return (
+    error.name === "UserAlreadyAuthenticatedException" ||
+    error.message.includes("There is already a signed in user")
+  );
+}
+
 type Mode = "sign-in" | "sign-up" | "forgot" | "reset";
 
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { refreshUser } = useAuth();
+  const { refreshUser, user, loading } = useAuth();
   const redirectTo = (location.state as { from?: string } | null)?.from ?? "/";
 
   const [mode, setMode] = useState<Mode>("sign-in");
@@ -101,6 +112,12 @@ export default function LoginPage() {
         setMessage("Password updated. Sign in with your new password.");
       }
     } catch (submitError) {
+      if (isAlreadySignedInError(submitError)) {
+        await refreshUser();
+        navigate(redirectTo, { replace: true });
+        return;
+      }
+
       setError(submitError instanceof Error ? submitError.message : "Something went wrong.");
     } finally {
       setSubmitting(false);
@@ -113,8 +130,29 @@ export default function LoginPage() {
       configureAmplify();
       await signInWithRedirect({ provider });
     } catch (socialError) {
+      if (isAlreadySignedInError(socialError)) {
+        await refreshUser();
+        navigate(redirectTo, { replace: true });
+        return;
+      }
+
       setError(socialError instanceof Error ? socialError.message : "Social sign in failed.");
     }
+  }
+
+  if (loading) {
+    return (
+      <main className="auth-shell">
+        <div className="session-loading" role="status" aria-live="polite">
+          <span className="spinner session-loading-spinner" aria-hidden="true" />
+          <span className="session-loading-title">Checking your session</span>
+        </div>
+      </main>
+    );
+  }
+
+  if (user) {
+    return <Navigate replace to={redirectTo} />;
   }
 
   return (

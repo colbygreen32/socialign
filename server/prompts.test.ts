@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fillerDeductionFromCount, fluencyWithFillerDeduction } from "../shared/fluency";
 import { buildRolePlayPrompt, countFillerTerms, detectFillers, extractFillerOccurrences, fallbackFeedback, parseFeedbackJson } from "./prompts";
 import { scenarios } from "./scenarios";
 import type { ConversationMessage } from "../shared/types";
@@ -140,6 +141,55 @@ describe("prompt helpers", () => {
 
     expect(feedback.overallScore).toBe(9.1);
     expect(feedback.categories.fillerWords.score).toBe(8.4);
+  });
+
+  it("deducts fluency slightly based on filler count", () => {
+    expect(fillerDeductionFromCount(0)).toBe(0);
+    expect(fillerDeductionFromCount(1)).toBe(0.2);
+    expect(fillerDeductionFromCount(3)).toBe(0.6);
+    expect(fillerDeductionFromCount(10)).toBe(1.2);
+
+    const adjusted = fluencyWithFillerDeduction(
+      { score: 8.8, note: "Clear delivery.", tips: [] },
+      {
+        score: 7.2,
+        note: "Watch for repeated filler terms such as um.",
+        tips: [{ suggestion: "Pause briefly.", example: "I wanted to ask about one thing." }]
+      },
+      [{ term: "um", before: "", filler: "Um", after: " hello" }]
+    );
+
+    expect(adjusted.score).toBe(8.6);
+    expect(adjusted.note).toContain("Watch for repeated filler terms");
+    expect(adjusted.tips).toHaveLength(1);
+  });
+
+  it("merges filler word scoring into fluency when fillers are present", () => {
+    const feedback = parseFeedbackJson(
+      JSON.stringify({
+        overallScore: 8.8,
+        categories: {
+          goal: { score: 8.8, note: "Mostly complete.", tips: [] },
+          warmth: { score: 8.6, note: "Warm.", tips: [] },
+          fluency: { score: 8.8, note: "Clear delivery.", tips: [] },
+          concision: { score: 9.0, note: "Focused.", tips: [] },
+          fillerWords: {
+            score: 7.2,
+            note: "Watch for repeated filler terms such as um.",
+            tips: [{ suggestion: "Pause briefly.", example: "I wanted to ask about one thing." }]
+          }
+        },
+        detectedFillers: ["um"],
+        wentWell: ["Good energy.", "Clear opener."],
+        couldImprove: ["Pause.", "Ask follow-ups.", "Be concise."]
+      }),
+      [{ id: "1", speaker: "user", text: "Um, I was wondering about the workshop." }],
+      scenario
+    );
+
+    expect(feedback.categories.fluency.score).toBe(8.6);
+    expect(feedback.categories.fluency.note).toContain("Watch for repeated filler terms");
+    expect(feedback.categories.fluency.tips).toHaveLength(1);
   });
 
   it("merges deterministic filler detection even when model misses it", () => {
