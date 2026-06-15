@@ -39,6 +39,7 @@ export interface TurnResponse {
 }
 
 export interface OpeningResponse {
+  conversationId: string;
   aiText: string;
   audioBase64: string;
   audioMimeType: string;
@@ -90,4 +91,21 @@ export interface User {
   lastName: string;
   ipAddress: string;
   createdAt: string;
+}
+
+export type ConversationStatus = "started" | "completed";
+
+export interface Conversation {
+  id: string;
+  userId: string | null;
+  ipAddress: string;
+  scenarioId: string;
+  scenarioTitle: string;
+  status: ConversationStatus;
+  transcript: ConversationMessage[];
+  feedback: FeedbackReport | null;
+  overallScore: number | null;
+  completedUserTurns: number;
+  startedAt: string;
+  completedAt: string | null;
 }

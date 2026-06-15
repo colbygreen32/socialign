@@ -1,0 +1,104 @@
+import { getDb } from "./db";
+import type { Conversation, ConversationMessage, FeedbackReport } from "../shared/types";
+
+const collectionName = "conversations";
+
+export async function getConversationById(id: string): Promise<Conversation | undefined> {
+  const db = await getDb();
+  const conversation = await db.collection<Conversation>(collectionName).findOne({ id });
+  return conversation ?? undefined;
+}
+
+export async function listConversationsByUserId(userId: string): Promise<Conversation[]> {
+  const db = await getDb();
+  return db.collection<Conversation>(collectionName).find({ userId }).sort({ startedAt: -1 }).toArray();
+}
+
+export async function listConversationsByIpAddress(ipAddress: string): Promise<Conversation[]> {
+  const db = await getDb();
+  return db.collection<Conversation>(collectionName).find({ ipAddress }).sort({ startedAt: -1 }).toArray();
+}
+
+export async function insertConversation(conversation: Conversation): Promise<Conversation> {
+  const db = await getDb();
+  await db.collection<Conversation>(collectionName).updateOne({ id: conversation.id }, { $set: conversation }, { upsert: true });
+  return conversation;
+}
+
+export async function updateConversationTranscript(id: string, transcript: ConversationMessage[]): Promise<void> {
+  const db = await getDb();
+  await db.collection<Conversation>(collectionName).updateOne(
+    { id },
+    {
+      $set: {
+        transcript: transcriptForStorage(transcript),
+        completedUserTurns: transcript.filter((message) => message.speaker === "user").length
+      }
+    }
+  );
+}
+
+export async function completeConversation(
+  id: string,
+  input: {
+    transcript: ConversationMessage[];
+    feedback: FeedbackReport;
+  }
+): Promise<Conversation | undefined> {
+  const db = await getDb();
+  const completedAt = new Date().toISOString();
+  const transcript = transcriptForStorage(input.transcript);
+
+  const result = await db.collection<Conversation>(collectionName).findOneAndUpdate(
+    { id },
+    {
+      $set: {
+        status: "completed",
+        transcript,
+        feedback: input.feedback,
+        overallScore: input.feedback.overallScore,
+        completedUserTurns: transcript.filter((message) => message.speaker === "user").length,
+        completedAt
+      }
+    },
+    { returnDocument: "after" }
+  );
+
+  return result ?? undefined;
+}
+
+export function createConversationId(scenarioId: string) {
+  const slug = scenarioId.slice(0, 24).replace(/[^a-z0-9-]+/gi, "-");
+  const suffix = Math.random().toString(36).slice(2, 8);
+  return `conv-${slug || "session"}-${suffix}`;
+}
+
+export function buildConversation(input: {
+  scenarioId: string;
+  scenarioTitle: string;
+  ipAddress: string;
+  userId: string | null;
+  transcript?: ConversationMessage[];
+  id?: string;
+}): Conversation {
+  const startedAt = new Date().toISOString();
+
+  return {
+    id: input.id ?? createConversationId(input.scenarioId),
+    userId: input.userId,
+    ipAddress: input.ipAddress.trim(),
+    scenarioId: input.scenarioId,
+    scenarioTitle: input.scenarioTitle,
+    status: "started",
+    transcript: transcriptForStorage(input.transcript ?? []),
+    feedback: null,
+    overallScore: null,
+    completedUserTurns: (input.transcript ?? []).filter((message) => message.speaker === "user").length,
+    startedAt,
+    completedAt: null
+  };
+}
+
+export function transcriptForStorage(messages: ConversationMessage[]): ConversationMessage[] {
+  return messages.map(({ id, speaker, text }) => ({ id, speaker, text }));
+}

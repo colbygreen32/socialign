@@ -3,15 +3,19 @@ import express from "express";
 import multer from "multer";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getClientIp } from "./client-ip";
+import { buildConversation, completeConversation, insertConversation, updateConversationTranscript } from "./conversations";
 import { buildFeedbackPrompt, buildRolePlayPrompt, MAX_USER_TURNS, parseFeedbackJson } from "./prompts";
 import { generateScenario } from "./generate-scenario";
 import { getScenarioById, insertScenario, listScenarios } from "./scenarios";
+import { getUserByIpAddress } from "./users";
 import type { ConversationMessage, FeedbackReport, OpeningResponse, Scenario, TurnResponse, WordTiming } from "../shared/types";
 
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } });
 const port = Number(process.env.PORT ?? 8787);
 
+app.set("trust proxy", true);
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/api/scenarios", async (_req, res) => {
@@ -67,7 +71,23 @@ app.post("/api/opening", async (req, res) => {
       scenario.voiceId,
       scenario.ttsModelId
     );
+
+    const ipAddress = getClientIp(req);
+    const user = await getUserByIpAddress(ipAddress);
+    if (!user) {
+      console.warn(`No user found for IP address: ${ipAddress}`);
+    }
+    const conversation = buildConversation({
+      scenarioId: scenario.id,
+      scenarioTitle: scenario.title,
+      ipAddress,
+      userId: user?.id ?? null,
+      transcript: [{ id: "opening", speaker: "ai", text: scenario.openingLine }]
+    });
+    await insertConversation(conversation);
+
     const response: OpeningResponse = {
+      conversationId: conversation.id,
       aiText: scenario.openingLine,
       audioBase64,
       audioMimeType,
@@ -119,6 +139,16 @@ app.post("/api/turn", upload.single("audio"), async (req, res) => {
       isComplete: nextTurnIndex >= MAX_USER_TURNS
     };
 
+    const conversationId = stringField(req.body.conversationId);
+    if (conversationId) {
+      const updatedTranscript: ConversationMessage[] = [
+        ...history,
+        { id: `user-turn-${nextTurnIndex}`, speaker: "user", text: transcript },
+        { id: `ai-turn-${nextTurnIndex}`, speaker: "ai", text: aiText }
+      ];
+      await updateConversationTranscript(conversationId, updatedTranscript);
+    }
+
     return res.json(response);
   } catch (error) {
     return handleError(res, error);
@@ -141,6 +171,12 @@ app.post("/api/feedback", async (req, res) => {
     }
 
     const feedback = await generateFeedback(scenario, history);
+
+    const conversationId = stringField(req.body.conversationId);
+    if (conversationId) {
+      await completeConversation(conversationId, { transcript: history, feedback });
+    }
+
     return res.json(feedback);
   } catch (error) {
     return handleError(res, error);

@@ -46,6 +46,7 @@ export default function App() {
   const hasDetectedSpeechRef = useRef(false);
   const lastSpeechAtRef = useRef(0);
   const recordingStartedAtRef = useRef(0);
+  const conversationIdRef = useRef<string | null>(null);
 
   const selectedScenario = scenario;
 
@@ -167,6 +168,7 @@ export default function App() {
       }
 
       const opening = (await response.json()) as OpeningResponse;
+      conversationIdRef.current = opening.conversationId;
       const openingMessage = createAiMessage(opening.aiText, opening.wordTimings);
       setConversationHistory([openingMessage]);
       await playAiAudio(opening.audioBase64, opening.audioMimeType, openingMessage);
@@ -230,6 +232,9 @@ export default function App() {
       formData.append("scenarioId", selectedScenario.id);
       formData.append("history", JSON.stringify(currentHistory));
       formData.append("audio", audio, "turn.webm");
+      if (conversationIdRef.current) {
+        formData.append("conversationId", conversationIdRef.current);
+      }
 
       const response = await fetch("/api/turn", {
         method: "POST",
@@ -320,7 +325,8 @@ export default function App() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         scenarioId: selectedScenario.id,
-        history: JSON.stringify(finalHistory)
+        history: JSON.stringify(finalHistory),
+        conversationId: conversationIdRef.current ?? undefined
       })
     });
 
@@ -341,6 +347,7 @@ export default function App() {
     chunksRef.current = [];
     autoEndingTurnRef.current = false;
     hasDetectedSpeechRef.current = false;
+    conversationIdRef.current = null;
     setConversationHistory([]);
     setCompletedUserTurns(0);
     setRevealedWordCounts({});

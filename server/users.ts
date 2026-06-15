@@ -14,6 +14,12 @@ export async function getUserById(id: string): Promise<User | undefined> {
   return user ?? undefined;
 }
 
+export async function getUserByIpAddress(ipAddress: string): Promise<User | undefined> {
+  const db = await getDb();
+  const user = await db.collection<User>(collectionName).findOne({ ipAddress }, { sort: { createdAt: -1 } });
+  return user ?? undefined;
+}
+
 export async function insertUser(user: User): Promise<User> {
   const db = await getDb();
   await db.collection<User>(collectionName).updateOne({ id: user.id }, { $set: user }, { upsert: true });
