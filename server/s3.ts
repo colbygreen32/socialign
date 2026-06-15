@@ -1,4 +1,4 @@
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 const defaultBucket = "socialign-assets-142517506420";
 const defaultRegion = "us-east-1";
@@ -41,4 +41,13 @@ export async function uploadScenarioImage(scenarioId: string, image: Buffer) {
 
   await getS3Client().send(command);
   return scenarioImageUrl(scenarioId);
+}
+
+export async function deleteScenarioImage(scenarioId: string) {
+  const command = new DeleteObjectCommand({
+    Bucket: getScenarioBucket(),
+    Key: scenarioImageKey(scenarioId)
+  });
+
+  await getS3Client().send(command);
 }

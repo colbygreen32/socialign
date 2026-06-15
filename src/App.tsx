@@ -558,7 +558,13 @@ export default function App() {
         </header>
 
         {feedback ? (
-          <FeedbackPanel feedback={feedback} history={history} onReset={resetSession} onPickDifferentPrompt={returnHome} />
+          <FeedbackPanel
+            aiRole={selectedScenario.aiRole}
+            feedback={feedback}
+            history={history}
+            onReset={resetSession}
+            onPickDifferentPrompt={returnHome}
+          />
         ) : (
           <>
             <div className="session-stage">
@@ -585,7 +591,7 @@ export default function App() {
               ) : (
                 history.map((message) => (
                   <article className={`message ${message.speaker}`} key={message.id}>
-                    <span className="message-speaker">{message.speaker === "user" ? "You" : "Coworker"}</span>
+                    <span className="message-speaker">{message.speaker === "user" ? "You" : selectedScenario.aiRole}</span>
                     {message.speaker === "ai" && message.wordTimings?.length ? (
                       <TimedMessageText message={message} revealedCount={revealedWordCounts[message.id]} />
                     ) : (
@@ -693,11 +699,13 @@ function drawIdleWaveform(canvas: HTMLCanvasElement) {
 }
 
 function FeedbackPanel({
+  aiRole,
   feedback,
   history,
   onReset,
   onPickDifferentPrompt
 }: {
+  aiRole: string;
   feedback: FeedbackReport;
   history: ConversationMessage[];
   onReset: () => void;
@@ -796,13 +804,21 @@ function FeedbackPanel({
       ) : null}
 
       {showTranscriptModal ? (
-        <TranscriptModal history={history} onClose={() => setShowTranscriptModal(false)} />
+        <TranscriptModal aiRole={aiRole} history={history} onClose={() => setShowTranscriptModal(false)} />
       ) : null}
     </section>
   );
 }
 
-function TranscriptModal({ history, onClose }: { history: ConversationMessage[]; onClose: () => void }) {
+function TranscriptModal({
+  aiRole,
+  history,
+  onClose
+}: {
+  aiRole: string;
+  history: ConversationMessage[];
+  onClose: () => void;
+}) {
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -836,7 +852,7 @@ function TranscriptModal({ history, onClose }: { history: ConversationMessage[];
         <div className="transcript-window modal-transcript">
           {history.map((message) => (
             <article className={`message ${message.speaker}`} key={message.id}>
-              <span className="message-speaker">{message.speaker === "user" ? "You" : "Coworker"}</span>
+              <span className="message-speaker">{message.speaker === "user" ? "You" : aiRole}</span>
               <p>{message.text}</p>
             </article>
           ))}

@@ -11,6 +11,7 @@
     "preview": "vite preview --host 0.0.0.0",
     "start": "NODE_ENV=production tsx server/index.ts",
     "seed:scenarios": "tsx scripts/seed-scenarios.ts",
+    "create:user": "tsx scripts/create-user.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

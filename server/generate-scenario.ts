@@ -50,7 +50,7 @@ export async function generateScenario(
   const id = createScenarioId(draft.title);
   const usedVoiceIds = existingScenarios.map((scenario) => scenario.voiceId);
   const voice = matchVoice(draft.persona, usedVoiceIds);
-  const imageBuffer = await generateScenarioImage(draft.imagePrompt);
+  const imageBuffer = await generateScenarioImage(draft.imagePrompt, draft.aiRole);
   const imageUrl = await uploadScenarioImage(id, imageBuffer);
 
   return {
@@ -119,15 +119,22 @@ function buildGenerationSystemPrompt() {
   return [
     "You create original social conversation practice scenarios for Socialign.",
     "Each scenario is a short spoken role-play where the user practices everyday social skills.",
+    "Role contract: userRole is who the human practices as. aiRole is the AI character they talk to.",
+    "The openingLine is always the first line spoken aloud by the AI as aiRole when the session starts—never userRole dialogue.",
+    "goal and successCriteria describe what the human practicing as userRole should accomplish.",
+    "persona and imagePrompt must depict aiRole only—the person the user sees in the portrait and hears in conversation.",
+    "If the situation would normally have the user speak first, still write an openingLine for aiRole that naturally opens the exchange (for example a greeting or welcome), not the user's eventual request.",
     "Invent a distinct AI character the user will talk to. Prioritize diversity across age, gender presentation, ethnicity, background, setting, and social dynamic.",
     "Avoid repeating or closely mirroring existing scenarios in setting, roles, goals, or social context.",
     "Return JSON only with keys:",
     "title, difficulty, userRole, aiRole, setting, goal, openingLine, successCriteria, persona, imagePrompt, differentiationNote.",
-    "persona must include gender (female|male|neutral), ageRange (young|adult|mature), accent (american|british|neutral), appearance (1-2 sentences), and optional ethnicity.",
-    "successCriteria must be an array of exactly 5 short strings.",
-    "openingLine must sound natural when spoken aloud.",
-    "imagePrompt must describe a photorealistic vertical portrait of ONLY the AI character in their environment.",
-    "The portrait must be taller than wide (9:19.5 aspect ratio), like the existing Socialign scenario art: one person facing camera, chest-up or waist-up, environment visible around them, no text, no logos, no extra people."
+    "persona must include gender (female|male|neutral), ageRange (young|adult|mature), accent (american|british|neutral), appearance (1-2 sentences describing aiRole), and optional ethnicity.",
+    "successCriteria must be an array of exactly 5 short strings aimed at userRole.",
+    "openingLine must sound natural when spoken aloud by aiRole and must match aiRole's perspective.",
+    "imagePrompt must describe a photorealistic vertical portrait of ONLY the aiRole character in their environment.",
+    "The portrait must be taller than wide (9:19.5 aspect ratio), like the existing Socialign scenario art: one person facing camera, chest-up or waist-up, environment visible around them, no text, no logos, no extra people.",
+    'Good example: userRole "Customer", aiRole "Store associate", openingLine "Hi, welcome in—how can I help you today?"',
+    'Bad example: userRole "Customer", aiRole "Store associate", openingLine "Hi, I bought this and want to return it" (that is the customer speaking, not the associate).'
   ].join(" ");
 }
 
@@ -245,28 +252,61 @@ export function createScenarioId(title: string) {
   return `${slug || "scenario"}-${suffix}`;
 }
 
-export function buildScenarioImagePrompt(imagePrompt: string) {
+export const scenarioImageSizes = ["1024x1024", "1024x1536", "1536x1024"] as const;
+export type ScenarioImageSize = (typeof scenarioImageSizes)[number];
+export type ScenarioImageQuality = "low" | "medium" | "high";
+
+export function resolveScenarioImageQuality(value?: string): ScenarioImageQuality {
+  const resolved = value ?? process.env.OPENAI_IMAGE_QUALITY;
+  if (resolved === "medium" || resolved === "high") {
+    return resolved;
+  }
+
+  return "low";
+}
+
+export function resolveScenarioImageSize(value?: string): ScenarioImageSize {
+  const resolved = value ?? process.env.OPENAI_IMAGE_SIZE;
+  if (resolved === "1024x1024" || resolved === "1536x1024") {
+    return resolved;
+  }
+
+  return "1024x1536";
+}
+
+export function resolveScenarioImageModel(value?: string) {
+  const resolved = value ?? process.env.OPENAI_IMAGE_MODEL;
+  return resolved?.trim() || "gpt-image-1-mini";
+}
+
+export function buildScenarioImageRequestBody(imagePrompt: string, aiRole: string) {
+  return {
+    model: resolveScenarioImageModel(),
+    prompt: buildScenarioImagePrompt(imagePrompt, aiRole),
+    n: 1,
+    size: resolveScenarioImageSize(),
+    quality: resolveScenarioImageQuality()
+  };
+}
+
+export function buildScenarioImagePrompt(imagePrompt: string, aiRole: string) {
   return [
     imagePrompt,
+    `Portrait subject is the ${aiRole} only.`,
     "Vertical portrait composition with a 9:19.5 aspect ratio (taller than wide).",
     "Photorealistic conversational portrait of exactly one person facing the camera, chest-up, in a setting that matches the scenario.",
     "Match the look of existing Socialign scenario art: natural lighting, realistic skin tones, soft background context, no text, no logos, no watermark, no extra people."
   ].join(" ");
 }
 
-export async function generateScenarioImage(imagePrompt: string): Promise<Buffer> {
+export async function generateScenarioImage(imagePrompt: string, aiRole: string): Promise<Buffer> {
   const response = await fetch("https://api.openai.com/v1/images/generations", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
       "Content-Type": "application/json"
     },
-    body: JSON.stringify({
-      model: process.env.OPENAI_IMAGE_MODEL ?? "gpt-image-1",
-      prompt: buildScenarioImagePrompt(imagePrompt),
-      n: 1,
-      size: "1024x1536"
-    })
+    body: JSON.stringify(buildScenarioImageRequestBody(imagePrompt, aiRole))
   });
 
   if (!response.ok) {

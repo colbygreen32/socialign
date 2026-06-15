@@ -83,3 +83,11 @@ export interface GenerateScenarioRequest {
   themeHint?: string;
   difficulty?: Scenario["difficulty"];
 }
+
+export interface User {
+  id: string;
+  firstName: string;
+  lastName: string;
+  ipAddress: string;
+  createdAt: string;
+}

@@ -15,6 +15,8 @@ describe("prompt helpers", () => {
     );
 
     expect(prompt[0].content).toContain(scenario.aiRole);
+    expect(prompt[0].content).toContain(scenario.userRole);
+    expect(prompt[0].content).toContain("do not switch roles");
     expect(prompt[1].content).toContain("I want to talk about the last two handoffs.");
     expect(prompt[1].content).toContain("Turn 1 of 3");
   });

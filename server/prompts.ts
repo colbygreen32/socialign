@@ -19,7 +19,9 @@ export function buildRolePlayPrompt(
     {
       role: "system" as const,
       content:
-        `You are role-playing as the ${scenario.aiRole} in a communication practice scenario. ` +
+        `You are role-playing as the ${scenario.aiRole}. The user is playing ${scenario.userRole}. ` +
+        "Only speak as yourself in first person. Never speak from the user's perspective, repeat the user's lines, or take over the user's role. " +
+        "Stay in character for the entire conversation—do not switch roles mid-conversation. " +
         "Respond naturally in 1-3 sentences. Be realistic, warm, and conversational. " +
         "Do not coach the user yet. Do not break character."
     },
