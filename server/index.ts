@@ -4,7 +4,7 @@ import multer from "multer";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildFeedbackPrompt, buildRolePlayPrompt, MAX_USER_TURNS, parseFeedbackJson } from "./prompts";
-import { getScenarioById, scenarios } from "./scenarios";
+import { getScenarioById, listScenarios } from "./scenarios";
 import type { ConversationMessage, FeedbackReport, OpeningResponse, TurnResponse, WordTiming } from "../shared/types";
 
 const app = express();
@@ -13,15 +13,20 @@ const port = Number(process.env.PORT ?? 8787);
 
 app.use(express.json({ limit: "1mb" }));
 
-app.get("/api/scenarios", (_req, res) => {
-  res.json(scenarios);
+app.get("/api/scenarios", async (_req, res) => {
+  try {
+    const scenarios = await listScenarios();
+    return res.json(scenarios);
+  } catch (error) {
+    return handleError(res, error);
+  }
 });
 
 app.post("/api/opening", async (req, res) => {
   try {
     requireEnv(["ELEVENLABS_API_KEY"]);
 
-    const scenario = getScenarioById(stringField(req.body.scenarioId) ?? "");
+    const scenario = await getScenarioById(stringField(req.body.scenarioId) ?? "");
     if (!scenario) {
       return res.status(400).json({ error: "Unknown scenario." });
     }
@@ -49,7 +54,7 @@ app.post("/api/turn", upload.single("audio"), async (req, res) => {
     requireEnv(["OPENAI_API_KEY", "ELEVENLABS_API_KEY"]);
 
     const scenarioId = stringField(req.body.scenarioId);
-    const scenario = scenarioId ? getScenarioById(scenarioId) : undefined;
+    const scenario = scenarioId ? await getScenarioById(scenarioId) : undefined;
     if (!scenario) {
       return res.status(400).json({ error: "Unknown scenario." });
     }
@@ -93,7 +98,7 @@ app.post("/api/feedback", async (req, res) => {
   try {
     requireEnv(["OPENAI_API_KEY"]);
 
-    const scenario = getScenarioById(stringField(req.body.scenarioId) ?? "");
+    const scenario = await getScenarioById(stringField(req.body.scenarioId) ?? "");
     if (!scenario) {
       return res.status(400).json({ error: "Unknown scenario." });
     }
@@ -206,7 +211,7 @@ async function transcribeAudio(file: Express.Multer.File) {
 }
 
 async function generateRolePlayResponse(
-  scenario: NonNullable<ReturnType<typeof getScenarioById>>,
+  scenario: NonNullable<Awaited<ReturnType<typeof getScenarioById>>>,
   history: ConversationMessage[],
   transcript: string,
   nextTurnIndex: number
@@ -235,7 +240,7 @@ async function generateRolePlayResponse(
 }
 
 async function generateFeedback(
-  scenario: NonNullable<ReturnType<typeof getScenarioById>>,
+  scenario: NonNullable<Awaited<ReturnType<typeof getScenarioById>>>,
   history: ConversationMessage[]
 ): Promise<FeedbackReport> {
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
