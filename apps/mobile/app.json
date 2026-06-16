@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "Socialign",
+    "slug": "socialign",
+    "scheme": "socialign",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.socialign.app",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Socialign records your practice responses so the AI can reply and score the conversation.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "plugins": [
+      [
+        "expo-dev-client",
+        {
+          "toolsButton": false
+        }
+      ],
+      "expo-router",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Socialign records your practice responses so the AI can reply and score the conversation."
+        }
+      ],
+      "expo-secure-store"
+    ],
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "86055f7b-16df-457c-89f4-84f441f0a253"
+      }
+    }
+  }
+}

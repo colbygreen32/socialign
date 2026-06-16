@@ -1,6 +1,6 @@
 import "dotenv/config";
-import { closeDb } from "../server/db";
-import { syncVoicesFromElevenLabs } from "../server/elevenlabs-sync";
+import { closeDb } from "../apps/server/src/db";
+import { syncVoicesFromElevenLabs } from "../apps/server/src/elevenlabs-sync";
 
 async function main() {
   const voices = await syncVoicesFromElevenLabs();

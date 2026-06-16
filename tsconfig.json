@@ -16,5 +16,5 @@
     "noEmit": true,
     "jsx": "react-jsx"
   },
-  "include": ["src", "server", "shared", "vite.config.ts", "vitest.config.ts"]
+  "include": ["scripts"]
 }

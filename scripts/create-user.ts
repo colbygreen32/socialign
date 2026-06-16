@@ -1,7 +1,7 @@
 import "dotenv/config";
-import { closeDb } from "../server/db";
-import type { AuthClaims } from "../server/auth";
-import { getOrCreateUserFromAuth } from "../server/users";
+import { closeDb } from "../apps/server/src/db";
+import type { AuthClaims } from "../apps/server/src/auth";
+import { getOrCreateUserFromAuth } from "../apps/server/src/users";
 
 async function main() {
   const [firstName, lastName, email, cognitoSub] = process.argv.slice(2);

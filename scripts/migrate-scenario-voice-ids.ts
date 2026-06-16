@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { MongoClient, ObjectId } from "mongodb";
-import { closeDb } from "../server/db";
-import { readObjectIdRef } from "../server/object-id";
+import { closeDb } from "../apps/server/src/db";
+import { readObjectIdRef } from "../apps/server/src/object-id";
 
 const uri = process.env.MONGODB_URI ?? "mongodb://127.0.0.1:27017";
 const databaseName = process.env.MONGODB_DB ?? "socialign";

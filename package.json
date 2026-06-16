@@ -3,13 +3,19 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "dev:client": "vite --host 0.0.0.0",
-    "dev:server": "tsx watch server/index.ts",
-    "build": "tsc -p tsconfig.json && vite build",
-    "preview": "vite preview --host 0.0.0.0",
-    "start": "NODE_ENV=production tsx server/index.ts",
+    "dev:web": "npm --workspace @socialign/web run dev",
+    "dev:server": "npm --workspace @socialign/server run dev",
+    "dev:mobile": "npm --workspace @socialign/mobile run dev",
+    "start:mobile": "npm --workspace @socialign/mobile run start:device",
+    "build": "npm --workspaces --if-present run build",
+    "preview": "npm --workspace @socialign/web run preview",
+    "start": "npm --workspace @socialign/server run start",
     "mongo": "mongod --dbpath .mongo-data --bind_ip 127.0.0.1 --port 27017",
     "sync:voices": "tsx scripts/sync-voices.ts",
     "migrate:scenario-voices": "tsx scripts/migrate-scenario-voice-ids.ts",
@@ -18,34 +24,14 @@
     "setup:cognito:auto-confirm": "AWS_PROFILE=socialign tsx scripts/setup-cognito-auto-confirm.ts",
     "setup:cognito:federation": "tsx scripts/setup-cognito-federation.ts",
     "create:user": "tsx scripts/create-user.ts",
-    "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
-  },
-  "dependencies": {
-    "@aws-sdk/client-cognito-identity-provider": "^3.1069.0",
-    "@aws-sdk/client-s3": "^3.1068.0",
-    "aws-amplify": "^6.18.0",
-    "aws-jwt-verify": "^5.2.1",
-    "dotenv": "^16.4.7",
-    "express": "^4.21.2",
-    "mongodb": "^7.3.0",
-    "multer": "^2.0.2",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "react-router-dom": "^7.17.0",
-    "sharp": "^0.35.1"
+    "test": "npm --workspaces --if-present run test",
+    "typecheck": "npm --workspaces --if-present run typecheck",
+    "mobile:build:dev:ios": "npm --workspace @socialign/mobile run build:dev:ios",
+    "postinstall": "patch-package"
   },
   "devDependencies": {
-    "@types/express": "^5.0.0",
-    "@types/multer": "^1.4.12",
-    "@types/node": "^22.10.5",
-    "@types/react": "^19.0.2",
-    "@types/react-dom": "^19.0.2",
-    "@types/react-router-dom": "^5.3.3",
-    "@vitejs/plugin-react": "^6.0.2",
+    "patch-package": "^8.0.1",
     "tsx": "^4.19.2",
-    "typescript": "^5.7.2",
-    "vite": "^8.0.16",
-    "vitest": "^4.1.8"
+    "typescript": "^5.7.2"
   }
 }
