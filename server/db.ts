@@ -15,7 +15,10 @@ export async function getDb(): Promise<Db> {
     return database;
   }
 
-  client = new MongoClient(getMongoUri());
+  client = new MongoClient(getMongoUri(), {
+    serverSelectionTimeoutMS: 5_000,
+    connectTimeoutMS: 5_000
+  });
   await client.connect();
   database = client.db(databaseName);
   return database;

@@ -20,6 +20,7 @@ export interface Scenario {
   title: string;
   voiceId: string;
   ttsModelId: string;
+  createdAt: string;
   bestScore?: number | null;
   difficulty: "easy" | "medium" | "hard";
   imageUrl?: string;
@@ -28,7 +29,6 @@ export interface Scenario {
   setting: string;
   goal: string;
   openingLine: string;
-  successCriteria: string[];
 }
 
 export interface ConversationMessage {
@@ -36,6 +36,8 @@ export interface ConversationMessage {
   speaker: Speaker;
   text: string;
   wordTimings?: WordTiming[];
+  speechActiveMs?: number;
+  speechWpm?: number;
 }
 
 export interface WordTiming {
@@ -69,6 +71,7 @@ export interface ScoreCategory {
 }
 
 export interface CategoryTip {
+  title?: string;
   suggestion: string;
   example: string;
   insteadOf?: string;
@@ -81,6 +84,8 @@ export interface FillerOccurrence {
   after: string;
 }
 
+export type PacingRating = "really_good" | "good" | "medium" | "bad" | "unknown";
+
 export interface FeedbackReport {
   overallScore: number;
   categories: {
@@ -92,6 +97,8 @@ export interface FeedbackReport {
   };
   detectedFillers: string[];
   fillerOccurrences: FillerOccurrence[];
+  pacingWpm?: number | null;
+  pacingRating?: PacingRating;
   wentWell: string[];
   couldImprove: string[];
 }

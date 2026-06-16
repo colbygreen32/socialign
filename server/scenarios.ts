@@ -1,21 +1,24 @@
-import { ObjectId } from "mongodb";
+import { ObjectId, type WithId } from "mongodb";
 import { getDb } from "./db";
 import { objectIdToString, toObjectId } from "./object-id";
 import { deleteScenarioImage } from "./s3";
-import { scenarioSeedData } from "./scenario-seed";
 import type { Scenario } from "../shared/types";
 
 const collectionName = "scenarios";
 
-interface ScenarioDocument extends Omit<Scenario, "voiceId"> {
+interface ScenarioDocument extends Omit<Scenario, "voiceId" | "createdAt"> {
   voiceId: ObjectId;
+  createdAt?: string;
 }
 
-function toScenario(document: ScenarioDocument & { voiceParams?: unknown }): Scenario {
-  const { voiceId, voiceParams: _voiceParams, ...rest } = document;
+function toScenario(
+  document: WithId<ScenarioDocument & { voiceParams?: unknown; successCriteria?: unknown }>
+): Scenario {
+  const { voiceId, voiceParams: _voiceParams, successCriteria: _successCriteria, _id, createdAt, ...rest } = document;
   return {
     ...rest,
-    voiceId: objectIdToString(voiceId)
+    voiceId: objectIdToString(voiceId),
+    createdAt: createdAt ?? _id.getTimestamp().toISOString()
   };
 }
 
@@ -25,11 +28,6 @@ function toScenarioDocument(scenario: Scenario): ScenarioDocument {
     voiceId: toObjectId(scenario.voiceId)
   };
 }
-
-export const scenarios: Scenario[] = scenarioSeedData.map((seed) => ({
-  ...seed,
-  voiceId: "000000000000000000000000"
-}));
 
 export async function listScenarios(): Promise<Scenario[]> {
   const db = await getDb();
@@ -46,7 +44,14 @@ export async function getScenarioById(id: string): Promise<Scenario | undefined>
 export async function insertScenario(scenario: Scenario): Promise<Scenario> {
   const db = await getDb();
   const document = toScenarioDocument(scenario);
-  await db.collection<ScenarioDocument>(collectionName).updateOne({ id: document.id }, { $set: document }, { upsert: true });
+  await db.collection<ScenarioDocument>(collectionName).updateOne(
+    { id: document.id },
+    {
+      $set: document,
+      $setOnInsert: { createdAt: scenario.createdAt }
+    },
+    { upsert: true }
+  );
   return scenario;
 }
 

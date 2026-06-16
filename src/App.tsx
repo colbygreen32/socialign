@@ -11,7 +11,11 @@ import type {
   TurnResponse,
   WordTiming
 } from "../shared/types";
+import { assessPacing } from "../shared/pacing";
+import { MIN_RECORDING_MS, NO_SPEECH_TIMEOUT_MS, shouldEndTurnOnSilence } from "../shared/recording-end";
+import { scoreTier } from "../shared/score";
 import { authFetch } from "./auth/api";
+import { createLiveSpeechHint } from "./live-speech-hint";
 import { DifficultyChip, ScenarioArt } from "./scenario-ui";
 
 type FeedbackCategoryKey = keyof FeedbackReport["categories"];
@@ -21,9 +25,6 @@ type SessionState = "idle" | "starting" | "recording" | "submitting" | "ai-speak
 const emptyHistory: ConversationMessage[] = [];
 const MAX_USER_TURNS = 3;
 const SPEECH_THRESHOLD = 0.035;
-const SILENCE_TO_END_MS = 1500;
-const MIN_RECORDING_MS = 900;
-const NO_SPEECH_TIMEOUT_MS = 10000;
 
 export default function App() {
   const { scenarioId = "" } = useParams();
@@ -48,17 +49,19 @@ export default function App() {
   const animationFrameRef = useRef<number | null>(null);
   const autoEndingTurnRef = useRef(false);
   const hasDetectedSpeechRef = useRef(false);
+  const firstSpeechAtRef = useRef<number | null>(null);
   const lastSpeechAtRef = useRef(0);
+  const speechTimingRef = useRef<number | null>(null);
   const recordingStartedAtRef = useRef(0);
   const conversationIdRef = useRef<string | null>(null);
+  const liveSpeechHintRef = useRef(createLiveSpeechHint());
 
   const selectedScenario = scenario;
   const showingPreviousResults = sessionState === "idle" && !feedback && Boolean(bestConversation?.feedback);
   const showingResults = Boolean(feedback) || showingPreviousResults;
   const previousFeedback = bestConversation?.feedback ?? null;
   const previousHistory = bestConversation?.transcript ?? emptyHistory;
-  const hideConversationHeader =
-    showingPreviousResults || (!feedback && sessionState === "idle" && history.length === 0);
+  const hideConversationHeader = !feedback;
 
   useEffect(() => {
     if (!scenarioId) {
@@ -182,6 +185,7 @@ export default function App() {
       conversationIdRef.current = opening.conversationId;
       const openingMessage = createAiMessage(opening.aiText, opening.wordTimings);
       setConversationHistory([openingMessage]);
+      setSessionState("ai-speaking");
       await playAiAudio(opening.audioBase64, opening.audioMimeType, openingMessage);
       await startRecording();
     } catch (openingError) {
@@ -203,6 +207,7 @@ export default function App() {
         }
       };
       recorder.onstop = () => {
+        liveSpeechHintRef.current.stop();
         stopWaveform();
         stream.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
@@ -211,20 +216,34 @@ export default function App() {
       setElapsedSeconds(0);
       autoEndingTurnRef.current = false;
       hasDetectedSpeechRef.current = false;
+      firstSpeechAtRef.current = null;
+      speechTimingRef.current = null;
       const now = performance.now();
       recordingStartedAtRef.current = now;
       lastSpeechAtRef.current = now;
       setSessionState("recording");
       recorder.start();
+      liveSpeechHintRef.current.start();
     } catch {
       setError("Microphone access is needed to practice this scenario.");
       setSessionState("error");
     }
   }
 
+  function captureSpeechTiming() {
+    if (!hasDetectedSpeechRef.current || firstSpeechAtRef.current === null) {
+      speechTimingRef.current = null;
+      return;
+    }
+
+    speechTimingRef.current = Math.max(1, Math.round(lastSpeechAtRef.current - firstSpeechAtRef.current));
+  }
+
   function endTurn() {
     if (recorderRef.current?.state === "recording" && !autoEndingTurnRef.current) {
+      captureSpeechTiming();
       autoEndingTurnRef.current = true;
+      liveSpeechHintRef.current.stop();
       setSessionState("submitting");
       recorderRef.current.stop();
     }
@@ -243,6 +262,9 @@ export default function App() {
       formData.append("scenarioId", selectedScenario.id);
       formData.append("history", JSON.stringify(currentHistory));
       formData.append("audio", audio, "turn.webm");
+      if (speechTimingRef.current) {
+        formData.append("speechActiveMs", String(speechTimingRef.current));
+      }
       if (conversationIdRef.current) {
         formData.append("conversationId", conversationIdRef.current);
       }
@@ -260,9 +282,15 @@ export default function App() {
       setCompletedUserTurns(turn.turnIndex);
       const aiMessage = createAiMessage(turn.aiText, turn.wordTimings);
       const updatedHistory = appendConversationMessages(
-        { id: crypto.randomUUID(), speaker: "user", text: turn.transcript },
+        {
+          id: crypto.randomUUID(),
+          speaker: "user",
+          text: turn.transcript,
+          ...(speechTimingRef.current ? { speechActiveMs: speechTimingRef.current } : {})
+        },
         aiMessage
       );
+      setSessionState("ai-speaking");
       await playAiAudio(turn.audioBase64, turn.audioMimeType, aiMessage);
 
       if (turn.isComplete || turn.turnIndex >= MAX_USER_TURNS) {
@@ -366,6 +394,7 @@ export default function App() {
 
   function resetSession() {
     recorderRef.current?.stop();
+    liveSpeechHintRef.current.stop();
     stopWaveform();
     streamRef.current?.getTracks().forEach((track) => track.stop());
     recorderRef.current = null;
@@ -494,14 +523,28 @@ export default function App() {
 
     if (volume > SPEECH_THRESHOLD) {
       hasDetectedSpeechRef.current = true;
+      if (firstSpeechAtRef.current === null) {
+        firstSpeechAtRef.current = now;
+      }
       lastSpeechAtRef.current = now;
       return;
     }
 
     const silenceDuration = now - lastSpeechAtRef.current;
     const noSpeechDuration = now - recordingStartedAtRef.current;
+    const activeSpeechMs =
+      hasDetectedSpeechRef.current && firstSpeechAtRef.current !== null
+        ? Math.max(1, Math.round(lastSpeechAtRef.current - firstSpeechAtRef.current))
+        : null;
 
-    if (hasDetectedSpeechRef.current && hasMinimumRecordingTimePassed && silenceDuration > SILENCE_TO_END_MS) {
+    if (
+      hasDetectedSpeechRef.current &&
+      hasMinimumRecordingTimePassed &&
+      shouldEndTurnOnSilence(silenceDuration, {
+        interimText: liveSpeechHintRef.current.getInterimText(),
+        activeSpeechMs
+      })
+    ) {
       endTurn();
     } else if (!hasDetectedSpeechRef.current && noSpeechDuration > NO_SPEECH_TIMEOUT_MS) {
       endTurn();
@@ -622,10 +665,30 @@ export default function App() {
                 </div>
               ) : (
                 <>
-              {history.length === 0 ? (
+              {sessionState === "starting" ? (
+                <div className="session-loading" role="status" aria-live="polite">
+                  <span className="spinner session-loading-spinner" aria-hidden="true" />
+                  <span className="session-loading-title">Starting session</span>
+                  <p>{selectedScenario.aiRole} is preparing to speak.</p>
+                </div>
+              ) : (
+                <>
+              {sessionState === "error" && history.length === 0 ? (
+                <div className="empty-state session-error-state" role="alert">
+                  <span>Couldn&apos;t start session</span>
+                  <p>{error || "Something went wrong while starting the conversation."}</p>
+                  <div className="session-error-actions">
+                    <button className="primary-action" type="button" onClick={startSession}>
+                      Try again
+                    </button>
+                    <button className="primary-action secondary" type="button" onClick={returnHome}>
+                      Back to scenarios
+                    </button>
+                  </div>
+                </div>
+              ) : history.length === 0 ? (
                 <div className="empty-state">
                   <span>Ready when you are</span>
-                  <p>Start the session, speak naturally, and pause when you are done.</p>
                   {sessionState === "idle" ? (
                     <button className="primary-action" type="button" onClick={startSession}>
                       Start session
@@ -633,17 +696,34 @@ export default function App() {
                   ) : null}
                 </div>
               ) : (
-                history.map((message) => (
-                  <article className={`message ${message.speaker}`} key={message.id}>
-                    <span className="message-speaker">{message.speaker === "user" ? "You" : selectedScenario.aiRole}</span>
-                    {message.speaker === "ai" && message.wordTimings?.length ? (
-                      <TimedMessageText message={message} revealedCount={revealedWordCounts[message.id]} />
-                    ) : (
-                      <p>{message.text}</p>
-                    )}
-                  </article>
-                ))
+                <>
+                  {history.map((message) => (
+                    <article className={`message ${message.speaker}`} key={message.id}>
+                      <span className="message-speaker">{message.speaker === "user" ? "You" : selectedScenario.aiRole}</span>
+                      {message.speaker === "ai" && message.wordTimings?.length ? (
+                        <TimedMessageText message={message} revealedCount={revealedWordCounts[message.id]} />
+                      ) : (
+                        <p>{message.text}</p>
+                      )}
+                    </article>
+                  ))}
+
+                </>
               )}
+
+              {sessionState === "error" && history.length > 0 ? (
+                <div className="session-error-banner" role="alert">
+                  <p>{error || "Something went wrong during the session."}</p>
+                  <div className="session-error-actions">
+                    <button className="primary-action" type="button" onClick={startSession}>
+                      Try again
+                    </button>
+                    <button className="primary-action secondary" type="button" onClick={returnHome}>
+                      Back to scenarios
+                    </button>
+                  </div>
+                </div>
+              ) : null}
 
               {sessionState === "recording" || sessionState === "submitting" ? (
                 <article className="message user recording-message">
@@ -660,38 +740,28 @@ export default function App() {
                         />
                         <span className="recording-time">{formatTime(elapsedSeconds)}</span>
                       </div>
-                      <p className="auto-end-hint">Pause briefly when you are done.</p>
                       <button className="primary-action secondary recording-end-button" type="button" onClick={endTurn}>
                         End now
                       </button>
                     </>
                   ) : (
-                    <p className="transcribing-text">Transcribing...</p>
+                    <div className="submitting-bubble" role="status" aria-live="polite" aria-label="Processing your recording">
+                      <span className="spinner submitting-spinner" aria-hidden="true" />
+                    </div>
                   )}
                 </article>
               ) : null}
                 </>
               )}
-            </div>
-            </div>
-
-            {shouldShowControlBar(sessionState) ? (
-              <div className="control-bar">
-                <div className="error-state">
-                  <p>{error}</p>
-                  <button type="button" onClick={resetSession}>Reset</button>
-                </div>
+                </>
+              )}
               </div>
-            ) : null}
+            </div>
           </>
         )}
       </section>
     </main>
   );
-}
-
-function shouldShowControlBar(sessionState: SessionState) {
-  return sessionState === "error";
 }
 
 function TimedMessageText({
@@ -758,9 +828,11 @@ function FeedbackPanel({
   primaryActionLabel?: string;
 }) {
   const [showFillerModal, setShowFillerModal] = useState(false);
+  const [showPacingModal, setShowPacingModal] = useState(false);
   const [showTranscriptModal, setShowTranscriptModal] = useState(false);
   const [activeCategoryTips, setActiveCategoryTips] = useState<FeedbackCategoryKey | null>(null);
   const hasFillers = feedback.fillerOccurrences.length > 0;
+  const pacing = assessPacing(feedback.pacingWpm ?? null);
   const categoryOrder: FeedbackCategoryKey[] = ["goal", "warmth", "fluency", "concision"];
 
   return (
@@ -791,10 +863,19 @@ function FeedbackPanel({
                   type="button"
                   onClick={() => setActiveCategoryTips(name)}
                 >
-                  Tips · {category.tips.length}
+                  {name === "goal" ? `Missed · ${category.tips.length}` : `Tips · ${category.tips.length}`}
                 </button>
               ) : null}
-              {name === "fluency" && hasFillers ? (
+              {name === "fluency" ? (
+                <button
+                  className={`pacing-chip pacing-chip--${pacing.rating}`}
+                  type="button"
+                  onClick={() => setShowPacingModal(true)}
+                >
+                  {pacing.chipLabel}
+                </button>
+              ) : null}
+              {name === "concision" && hasFillers ? (
                 <button className="filler-chip" type="button" onClick={() => setShowFillerModal(true)}>
                   Fillers · {feedback.fillerOccurrences.length}
                 </button>
@@ -840,6 +921,8 @@ function FeedbackPanel({
       {showFillerModal ? (
         <FillerWordsModal occurrences={feedback.fillerOccurrences} onClose={() => setShowFillerModal(false)} />
       ) : null}
+
+      {showPacingModal ? <PacingModal pacing={pacing} onClose={() => setShowPacingModal(false)} /> : null}
 
       {activeCategoryTips ? (
         <CategoryTipsModal
@@ -944,7 +1027,13 @@ function CategoryTipsModal({
         <header className="modal-header">
           <div>
             <p className="eyebrow">{labelForCategory(categoryName)}</p>
-            <h3 id="category-tips-modal-title">Ways to score higher</h3>
+            <h3 id="category-tips-modal-title">
+              {categoryName === "goal"
+                ? "What you missed"
+                : categoryName === "warmth"
+                  ? "Warmth for this scenario"
+                  : "Ways to score higher"}
+            </h3>
           </div>
           <button aria-label="Close category tips modal" className="modal-close" type="button" onClick={onClose}>
             Close
@@ -954,26 +1043,122 @@ function CategoryTipsModal({
         <ul className="category-tip-list">
           {tips.map((tip, index) => (
             <li className="category-tip" key={`${tip.suggestion}-${tip.insteadOf ?? ""}-${index}`}>
-              <p className="category-tip-suggestion">{tip.suggestion}</p>
-              {tip.insteadOf || tip.example ? (
-                <div className="category-tip-comparison">
-                  {tip.insteadOf ? (
-                    <blockquote className="category-tip-quote category-tip-quote-user">
-                      <span>You said</span>
-                      <p>{tip.insteadOf}</p>
-                    </blockquote>
-                  ) : null}
-                  {tip.example ? (
-                    <blockquote className="category-tip-quote category-tip-quote-better">
-                      <span>Try saying</span>
-                      <p>{tip.example}</p>
-                    </blockquote>
-                  ) : null}
-                </div>
+              {tip.insteadOf ? (
+                <blockquote className="category-tip-quote category-tip-quote-user">
+                  <span>You said</span>
+                  <p>{tip.insteadOf}</p>
+                </blockquote>
+              ) : null}
+              {tip.suggestion ? (
+                <p className="category-tip-suggestion">
+                  {categoryName === "goal" && tip.title ? (
+                    <>
+                      <span className="category-tip-title">{tip.title}</span>
+                      <span className="category-tip-detail">{tip.suggestion}</span>
+                    </>
+                  ) : categoryName === "fluency" && tip.insteadOf ? (
+                    <>
+                      <span className="category-tip-label">Why it wasn&apos;t clear</span>
+                      {tip.suggestion}
+                    </>
+                  ) : categoryName === "goal" ? (
+                    tip.suggestion
+                  ) : categoryName === "warmth" ? (
+                    <>
+                      <span className="category-tip-label">What this scenario called for</span>
+                      {tip.suggestion}
+                    </>
+                  ) : (
+                    tip.suggestion
+                  )}
+                </p>
+              ) : null}
+              {tip.example ? (
+                <blockquote className="category-tip-quote category-tip-quote-better">
+                  <span>
+                    {categoryName === "goal" ? "Try adding" : categoryName === "warmth" ? "Try sounding like" : "Try saying"}
+                  </span>
+                  <p>{tip.example}</p>
+                </blockquote>
               ) : null}
             </li>
           ))}
         </ul>
+      </div>
+    </div>
+  );
+}
+
+function PacingModal({
+  pacing,
+  onClose
+}: {
+  pacing: ReturnType<typeof assessPacing>;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose} role="presentation">
+      <div
+        aria-labelledby="pacing-modal-title"
+        aria-modal="true"
+        className="modal-panel pacing-modal"
+        onClick={(event) => event.stopPropagation()}
+        role="dialog"
+      >
+        <header className="modal-header">
+          <div>
+            <p className="eyebrow">Speaking pace</p>
+            <h3 id="pacing-modal-title">{pacing.title}</h3>
+          </div>
+          <button aria-label="Close pacing modal" className="modal-close" type="button" onClick={onClose}>
+            Close
+          </button>
+        </header>
+
+        <div className="pacing-modal-body">
+          <p className="pacing-modal-summary">{pacing.summary}</p>
+          <p>{pacing.detail}</p>
+
+          <div className="pacing-range-grid" aria-label="Pace rating guide">
+            <div className="pacing-range pacing-range--really_good">
+              <strong>Ideal</strong>
+              <span>115–155 WPM</span>
+            </div>
+            <div className="pacing-range pacing-range--good">
+              <strong>Good</strong>
+              <span>100–114 or 156–170 WPM</span>
+            </div>
+            <div className="pacing-range pacing-range--medium">
+              <strong>Fair</strong>
+              <span>80–99 or 171–195 WPM</span>
+            </div>
+            <div className="pacing-range pacing-range--bad">
+              <strong>Off pace</strong>
+              <span>Below 80 or above 195 WPM</span>
+            </div>
+          </div>
+
+          {pacing.deduction > 0 ? (
+            <p className="pacing-modal-impact">
+              Fair or off-pace delivery reduced your fluency score by {pacing.deduction.toFixed(1)}.
+            </p>
+          ) : null}
+
+          <p className="pacing-modal-tip">
+            <strong>Tip:</strong> {pacing.tip}
+          </p>
+        </div>
       </div>
     </div>
   );
@@ -1043,7 +1228,7 @@ function ScoreBar({ score, size = "compact" }: { score: number; size?: "compact"
       aria-valuemax={10}
       aria-valuemin={0}
       aria-valuenow={normalizedScore}
-      className={`score-bar ${size}`}
+      className={`score-bar ${size} score-bar--${scoreTier(normalizedScore)}`}
       role="progressbar"
     >
       <span style={{ width }} />

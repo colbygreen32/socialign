@@ -47,7 +47,7 @@ export default function HomePage() {
           <Link className="home-scenario-card" key={scenario.id} to={`/scenarios/${scenario.id}`}>
             <div className="home-scenario-art-wrap">
               <ScenarioArt scenario={scenario} variant="card" />
-              <BestScoreRing score={scenario.bestScore} />
+              {typeof scenario.bestScore === "number" ? <BestScoreRing score={scenario.bestScore} /> : null}
             </div>
             <div className="home-scenario-body">
               <div className="home-scenario-card-header">

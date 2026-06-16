@@ -24,7 +24,6 @@ export interface GeneratedScenarioDraft {
   setting: string;
   goal: string;
   openingLine: string;
-  successCriteria: string[];
   persona: {
     gender: "female" | "male" | "neutral";
     ageRange: "young" | "adult" | "mature";
@@ -76,14 +75,14 @@ export async function generateScenario(
     title: draft.title,
     voiceId: selectedVoice.id,
     ttsModelId,
+    createdAt: new Date().toISOString(),
     difficulty: draft.difficulty,
     imageUrl,
     userRole: draft.userRole,
     aiRole: draft.aiRole,
     setting: draft.setting,
     goal: draft.goal,
-    openingLine: draft.openingLine,
-    successCriteria: draft.successCriteria
+    openingLine: draft.openingLine
   };
 }
 
@@ -141,7 +140,7 @@ function buildGenerationSystemPrompt() {
     "Each scenario is a short spoken role-play where the user practices everyday social skills.",
     "Role contract: userRole is who the human practices as. aiRole is the AI character they talk to.",
     "The openingLine is always the first line spoken aloud by the AI as aiRole when the session starts—never userRole dialogue.",
-    "goal and successCriteria describe what the human practicing as userRole should accomplish.",
+    "goal describes what the human practicing as userRole should accomplish — one short outcome-oriented paragraph the user reads before starting.",
     "persona and imagePrompt must depict aiRole only—the person the user sees in the portrait and hears in conversation.",
     "You must choose exactly one voiceId from the available voices list provided by the user.",
     "Build aiRole, persona, imagePrompt, and openingLine to fit the selected voice's gender, ageRange, accent, and personality.",
@@ -149,9 +148,9 @@ function buildGenerationSystemPrompt() {
     "Invent a distinct AI character the user will talk to. Prioritize diversity across age, gender presentation, ethnicity, background, setting, and social dynamic.",
     "Avoid repeating or closely mirroring existing scenarios in setting, roles, goals, or social context.",
     "Return JSON only with keys:",
-    "voiceId, title, difficulty, userRole, aiRole, setting, goal, openingLine, successCriteria, persona, imagePrompt, differentiationNote.",
+    "voiceId, title, difficulty, userRole, aiRole, setting, goal, openingLine, persona, imagePrompt, differentiationNote.",
     "persona must include gender (female|male|neutral), ageRange (young|adult|mature), accent (string matching the selected voice), appearance (1-2 sentences describing aiRole), and optional ethnicity.",
-    "successCriteria must be an array of exactly 5 short strings aimed at userRole.",
+    "Write goal as 1-3 sentences describing the outcome the user should achieve — not a hidden checklist. Cover what to accomplish, not politeness or warmth (those are scored separately).",
     "openingLine must sound natural when spoken aloud by aiRole and must match aiRole's perspective.",
     "imagePrompt must describe a photorealistic vertical portrait of ONLY the aiRole character in their environment.",
     "The portrait must be taller than wide (9:19.5 aspect ratio), like the existing Socialign scenario art: one person facing camera, chest-up or waist-up, environment visible around them, no text, no logos, no extra people.",
@@ -240,11 +239,6 @@ export function parseGeneratedScenarioDraft(content: string, allowedVoiceIds: Se
     throw new Error("Generated scenario has an invalid difficulty.");
   }
 
-  const successCriteria = record.successCriteria;
-  if (!Array.isArray(successCriteria) || successCriteria.length !== 5) {
-    throw new Error("Generated scenario must include exactly 5 success criteria.");
-  }
-
   const strings = ["title", "userRole", "aiRole", "setting", "goal", "openingLine", "imagePrompt", "differentiationNote"];
   for (const key of strings) {
     if (typeof record[key] !== "string" || !String(record[key]).trim()) {
@@ -261,7 +255,6 @@ export function parseGeneratedScenarioDraft(content: string, allowedVoiceIds: Se
     setting: String(record.setting).trim(),
     goal: String(record.goal).trim(),
     openingLine: String(record.openingLine).trim(),
-    successCriteria: successCriteria.map((item) => String(item).trim()),
     persona: {
       gender,
       ageRange,

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { authFetch } from "./auth/api";
+import { authFetch, SCENARIO_GENERATE_TIMEOUT_MS } from "./auth/api";
 import { Link } from "react-router-dom";
 import type { Scenario } from "../shared/types";
 
@@ -29,7 +29,8 @@ export default function CreateScenarioPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           difficulty: difficulty || undefined
-        })
+        }),
+        timeoutMs: SCENARIO_GENERATE_TIMEOUT_MS
       });
 
       if (!response.ok) {

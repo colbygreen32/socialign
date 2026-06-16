@@ -22,7 +22,6 @@ describe("scenario generation helpers", () => {
         setting: "You are at a busy weekend farmers market.",
         goal: "Ask about one product and leave with a recommendation.",
         openingLine: "Welcome in — what caught your eye today?",
-        successCriteria: ["Greets naturally", "Asks clearly", "Listens", "Follows up", "Ends warmly"],
         persona: {
           gender: "female",
           ageRange: "mature",

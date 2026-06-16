@@ -170,6 +170,7 @@ app.post("/api/turn", upload.single("audio"), async (req, res) => {
 
     const transcript = await transcribeAudio(req.file);
     const nextTurnIndex = userTurnsSoFar + 1;
+    const speechActiveMs = parseSpeechActiveMs(req.body.speechActiveMs);
     const aiText = await generateRolePlayResponse(scenario, history, transcript, nextTurnIndex);
     const elevenLabsVoiceId = await getElevenLabsVoiceId(scenario.voiceId);
     const { audioBase64, audioMimeType, wordTimings } = await textToSpeech(
@@ -192,7 +193,12 @@ app.post("/api/turn", upload.single("audio"), async (req, res) => {
     if (conversationId) {
       const updatedTranscript: ConversationMessage[] = [
         ...history,
-        { id: `user-turn-${nextTurnIndex}`, speaker: "user", text: transcript },
+        {
+          id: `user-turn-${nextTurnIndex}`,
+          speaker: "user",
+          text: transcript,
+          ...(speechActiveMs ? { speechActiveMs } : {})
+        },
         { id: `ai-turn-${nextTurnIndex}`, speaker: "ai", text: aiText }
       ];
       await updateConversationTranscript(conversationId, updatedTranscript);
@@ -300,12 +306,42 @@ function parseHistory(value: unknown): ConversationMessage[] {
       throw badRequest("History contains an invalid message.");
     }
 
+    const speechActiveMs =
+      "speechActiveMs" in message &&
+      typeof (message as ConversationMessage).speechActiveMs === "number" &&
+      (message as ConversationMessage).speechActiveMs! > 0
+        ? Math.round((message as ConversationMessage).speechActiveMs!)
+        : undefined;
+    const speechWpm =
+      "speechWpm" in message &&
+      typeof (message as ConversationMessage).speechWpm === "number" &&
+      (message as ConversationMessage).speechWpm! > 0
+        ? Math.round((message as ConversationMessage).speechWpm!)
+        : undefined;
+
     return {
       id: message.id,
       speaker: message.speaker,
-      text: message.text
+      text: message.text,
+      ...(speechActiveMs ? { speechActiveMs } : {}),
+      ...(speechWpm ? { speechWpm } : {})
     };
   });
+}
+
+function parseSpeechActiveMs(value: unknown) {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return Math.round(value);
+  }
+
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.round(parsed);
+    }
+  }
+
+  return undefined;
 }
 
 async function transcribeAudio(file: Express.Multer.File) {

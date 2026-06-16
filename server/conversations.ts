@@ -1,5 +1,6 @@
 import { getDb } from "./db";
 import type { Conversation, ConversationMessage, FeedbackReport } from "../shared/types";
+import { messageSpeechWpm } from "../shared/pacing";
 
 const collectionName = "conversations";
 
@@ -126,5 +127,18 @@ export function buildConversation(input: {
 }
 
 export function transcriptForStorage(messages: ConversationMessage[]): ConversationMessage[] {
-  return messages.map(({ id, speaker, text }) => ({ id, speaker, text }));
+  return messages.map(({ id, speaker, text, speechActiveMs }) => {
+    const stored: ConversationMessage = { id, speaker, text };
+
+    if (typeof speechActiveMs === "number" && speechActiveMs > 0) {
+      stored.speechActiveMs = speechActiveMs;
+    }
+
+    const speechWpm = messageSpeechWpm({ speaker, text, speechActiveMs });
+    if (speechWpm) {
+      stored.speechWpm = speechWpm;
+    }
+
+    return stored;
+  });
 }

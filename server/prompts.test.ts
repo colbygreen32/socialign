@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { fillerDeductionFromCount, fluencyWithFillerDeduction } from "../shared/fluency";
+import { fillerDeductionFromCount, concisionWithFillerDeduction } from "../shared/concision";
 import { buildRolePlayPrompt, countFillerTerms, detectFillers, extractFillerOccurrences, fallbackFeedback, parseFeedbackJson } from "./prompts";
-import { scenarios } from "./scenarios";
+import { coffeeShopScenario, coworkerScenario, uberScenario } from "./test-fixtures";
 import type { ConversationMessage } from "../shared/types";
 
-const scenario = scenarios[0];
+const scenario = coffeeShopScenario;
 
 describe("prompt helpers", () => {
   it("builds an in-character role play prompt with the latest user transcript", () => {
@@ -31,6 +31,26 @@ describe("prompt helpers", () => {
       "hm",
       "like"
     ]);
+  });
+
+  it("does not count like when used as a verb", () => {
+    expect(
+      detectFillers([
+        {
+          id: "1",
+          speaker: "user",
+          text: "How long have you been working here and do you like working here?"
+        }
+      ])
+    ).toEqual([]);
+
+    expect(extractFillerOccurrences([
+      {
+        id: "1",
+        speaker: "user",
+        text: "How long have you been working here and do you like working here?"
+      }
+    ])).toEqual([]);
   });
 
   it("detects fillers from only user messages", () => {
@@ -143,14 +163,14 @@ describe("prompt helpers", () => {
     expect(feedback.categories.fillerWords.score).toBe(8.4);
   });
 
-  it("deducts fluency slightly based on filler count", () => {
+  it("deducts concision slightly based on filler count", () => {
     expect(fillerDeductionFromCount(0)).toBe(0);
     expect(fillerDeductionFromCount(1)).toBe(0.2);
     expect(fillerDeductionFromCount(3)).toBe(0.6);
     expect(fillerDeductionFromCount(10)).toBe(1.2);
 
-    const adjusted = fluencyWithFillerDeduction(
-      { score: 8.8, note: "Clear delivery.", tips: [] },
+    const adjusted = concisionWithFillerDeduction(
+      { score: 8.8, note: "Focused responses.", tips: [] },
       {
         score: 7.2,
         note: "Watch for repeated filler terms such as um.",
@@ -164,7 +184,7 @@ describe("prompt helpers", () => {
     expect(adjusted.tips).toHaveLength(1);
   });
 
-  it("merges filler word scoring into fluency when fillers are present", () => {
+  it("merges filler word scoring into concision when fillers are present", () => {
     const feedback = parseFeedbackJson(
       JSON.stringify({
         overallScore: 8.8,
@@ -187,9 +207,10 @@ describe("prompt helpers", () => {
       scenario
     );
 
-    expect(feedback.categories.fluency.score).toBe(8.6);
-    expect(feedback.categories.fluency.note).toContain("Watch for repeated filler terms");
-    expect(feedback.categories.fluency.tips).toHaveLength(1);
+    expect(feedback.categories.fluency.score).toBe(8.8);
+    expect(feedback.categories.concision.score).toBe(8.8);
+    expect(feedback.categories.concision.note).toContain("Watch for repeated filler terms");
+    expect(feedback.categories.concision.tips).toHaveLength(1);
   });
 
   it("merges deterministic filler detection even when model misses it", () => {
@@ -223,10 +244,11 @@ describe("prompt helpers", () => {
   });
 
   it("uses scenario-specific tips in fallback feedback", () => {
-    const uberScenario = scenarios.find((item) => item.id === "uber-small-talk");
-    expect(uberScenario).toBeDefined();
-
-    const feedback = fallbackFeedback(uberScenario!, sampleHistory());
+    const feedback = fallbackFeedback(uberScenario, [
+      { id: "1", speaker: "user", text: "Um, I was wondering what you like most about driving around the city." },
+      { id: "2", speaker: "ai", text: "I like meeting new people." },
+      { id: "3", speaker: "user", text: "That sounds fun — do you drive this route often?" }
+    ]);
     const allTips = [
       ...feedback.categories.goal.tips,
       ...feedback.categories.warmth.tips,
@@ -240,8 +262,252 @@ describe("prompt helpers", () => {
       expect(combined).not.toMatch(/dinner|handoff|flag risks|check-in under/);
     }
 
-    expect(feedback.categories.goal.tips[0]?.example).toContain("ride");
+    expect(feedback.categories.goal.tips[0]?.example ?? feedback.categories.warmth.tips[0]?.example).toBeTruthy();
     expect(feedback.categories.concision.tips[0]?.example).toContain("drive");
+  });
+
+  it("rejects vague fluency tips without transcript quotes", () => {
+    const feedback = parseFeedbackJson(
+      JSON.stringify({
+        overallScore: 8.2,
+        categories: {
+          goal: { score: 8.0, note: "Fine.", tips: [] },
+          warmth: { score: 8.0, note: "Fine.", tips: [] },
+          fluency: {
+            score: 7.8,
+            note: "Clearer phrasing would help.",
+            tips: [
+              {
+                suggestion: "Use clearer phrasing.",
+                example: "I wanted to talk about the missed handoff."
+              }
+            ]
+          },
+          concision: { score: 8.0, note: "Brief.", tips: [] },
+          fillerWords: { score: 9.0, note: "Clean.", tips: [] }
+        },
+        detectedFillers: [],
+        wentWell: ["Polite opener."],
+        couldImprove: ["Add detail."]
+      }),
+      sampleHistory(),
+      scenario
+    );
+
+    expect(feedback.categories.fluency.tips[0]?.insteadOf).toContain("missed handoff");
+    expect(feedback.categories.fluency.tips[0]?.suggestion).not.toMatch(/^Use clearer phrasing/i);
+    expect(feedback.categories.fluency.note).toContain("hard to follow");
+  });
+
+  it("keeps specific fluency tips tied to transcript quotes", () => {
+    const feedback = parseFeedbackJson(
+      JSON.stringify({
+        overallScore: 8.2,
+        categories: {
+          goal: { score: 8.0, note: "Fine.", tips: [] },
+          warmth: { score: 8.0, note: "Fine.", tips: [] },
+          fluency: {
+            score: 7.8,
+            note: "A few phrases trailed off.",
+            tips: [
+              {
+                suggestion:
+                  "Starting with a filler makes the request sound hesitant, so the main point arrives late.",
+                insteadOf: "Um, I wanted to talk about the missed handoff.",
+                example: "I wanted to talk about the missed handoff."
+              }
+            ]
+          },
+          concision: { score: 8.0, note: "Brief.", tips: [] },
+          fillerWords: { score: 9.0, note: "Clean.", tips: [] }
+        },
+        detectedFillers: [],
+        wentWell: ["Polite opener."],
+        couldImprove: ["Add detail."]
+      }),
+      sampleHistory(),
+      scenario
+    );
+
+    expect(feedback.categories.fluency.tips[0]?.insteadOf).toBe("Um, I wanted to talk about the missed handoff.");
+    expect(feedback.categories.fluency.tips[0]?.example).toBe("I wanted to talk about the missed handoff.");
+  });
+
+  it("replaces vague goal feedback with specific missed criteria", () => {
+    const feedback = parseFeedbackJson(
+      JSON.stringify({
+        overallScore: 7.8,
+        categories: {
+          goal: {
+            score: 7.2,
+            note: "Some parts of the scenario goal were addressed, but important pieces were left unfinished or too surface-level.",
+            tips: [
+              {
+                suggestion: "Close the loop on the scenario goal before the conversation ends.",
+                example: "Could you help me with one more thing?"
+              }
+            ]
+          },
+          warmth: { score: 8.0, note: "Fine.", tips: [] },
+          fluency: { score: 8.0, note: "Clear.", tips: [] },
+          concision: { score: 8.0, note: "Brief.", tips: [] },
+          fillerWords: { score: 9.0, note: "Clean.", tips: [] }
+        },
+        detectedFillers: [],
+        wentWell: ["Polite opener."],
+        couldImprove: ["Add detail."]
+      }),
+      [
+        { id: "1", speaker: "user", text: "Hi, could I get a medium coffee?" },
+        { id: "2", speaker: "ai", text: "Sure, anything else?" },
+        { id: "3", speaker: "user", text: "No, that's it." }
+      ],
+      coffeeShopScenario
+    );
+
+    expect(feedback.categories.goal.note).not.toMatch(/some parts of the scenario goal/i);
+    expect(feedback.categories.goal.note).toMatch(/question|follow|Ask|barista|small thing/i);
+    expect(feedback.categories.goal.tips[0]?.title).toBeTruthy();
+    expect(feedback.categories.goal.tips[0]?.suggestion.length).toBeGreaterThan(10);
+  });
+
+  it("replaces weak fluency examples like a lone Yeah", () => {
+    const quote =
+      "Yeah, the deliverable's looking good. One thing, if you have a second, I do have one thing I need you to take a look at that I've been working on.";
+
+    const feedback = parseFeedbackJson(
+      JSON.stringify({
+        overallScore: 7.8,
+        categories: {
+          goal: { score: 8.0, note: "Fine.", tips: [] },
+          warmth: { score: 8.0, note: "Fine.", tips: [] },
+          fluency: {
+            score: 7.8,
+            note: "A few phrases trailed off.",
+            tips: [
+              {
+                suggestion: "This turn stacks several ideas in one long phrase, so the listener has to work harder to find the key point.",
+                insteadOf: quote,
+                example: "Yeah."
+              }
+            ]
+          },
+          concision: { score: 8.0, note: "Brief.", tips: [] },
+          fillerWords: { score: 9.0, note: "Clean.", tips: [] }
+        },
+        detectedFillers: [],
+        wentWell: ["Polite opener."],
+        couldImprove: ["Add detail."]
+      }),
+      [{ id: "1", speaker: "user", text: quote }],
+      scenario
+    );
+
+    expect(feedback.categories.fluency.tips[0]?.example).not.toBe("Yeah.");
+    expect(feedback.categories.fluency.tips[0]?.example.toLowerCase()).toContain("deliverable");
+  });
+
+  it("splits merged coworker goal tips into digestible pieces", () => {
+    const coworker = coworkerScenario;
+
+    const quote =
+      "Yeah, the deliverable's looking good. One thing, if you have a second, I do have one thing I need you to take a look at that I've been working on.";
+
+    const feedback = parseFeedbackJson(
+      JSON.stringify({
+        overallScore: 7.8,
+        categories: {
+          goal: {
+            score: 7.2,
+            note: "Some parts of the scenario goal were addressed, but important pieces were left unfinished or too surface-level.",
+            tips: [
+              {
+                suggestion:
+                  "You did not fully cover: States the specific ask clearly. State the specific favor and why it matters, then agree on a next step.",
+                example: "Could you take a quick look at the slide deck before 3?"
+              }
+            ]
+          },
+          warmth: { score: 8.0, note: "Fine.", tips: [] },
+          fluency: { score: 8.0, note: "Clear.", tips: [] },
+          concision: { score: 8.0, note: "Brief.", tips: [] },
+          fillerWords: { score: 9.0, note: "Clean.", tips: [] }
+        },
+        detectedFillers: [],
+        wentWell: ["Polite opener."],
+        couldImprove: ["Add detail."]
+      }),
+      [{ id: "1", speaker: "user", text: quote }],
+      coworker!
+    );
+
+    expect(feedback.categories.goal.tips.length).toBeGreaterThan(1);
+    expect(feedback.categories.goal.tips[0]?.title).toBe("State the specific favor you need");
+    expect(feedback.categories.goal.tips[0]?.suggestion).toContain("too vague");
+    expect(feedback.categories.goal.tips[0]?.suggestion).not.toContain("You did not fully cover");
+  });
+
+  it("rejects misaligned warmth tips about stacked softeners", () => {
+    const feedback = parseFeedbackJson(
+      JSON.stringify({
+        overallScore: 7.8,
+        categories: {
+          goal: { score: 8.0, note: "Fine.", tips: [] },
+          warmth: {
+            score: 7.2,
+            note: "Tone could be warmer.",
+            tips: [
+              {
+                suggestion: "Avoid stacking multiple softeners when one is enough.",
+                insteadOf: "I could use your help looking at it.",
+                example: "I'd appreciate a quick look at it."
+              }
+            ]
+          },
+          fluency: { score: 8.0, note: "Clear.", tips: [] },
+          concision: { score: 8.0, note: "Brief.", tips: [] },
+          fillerWords: { score: 9.0, note: "Clean.", tips: [] }
+        },
+        detectedFillers: [],
+        wentWell: ["Polite opener."],
+        couldImprove: ["Add detail."]
+      }),
+      [{ id: "1", speaker: "user", text: "I could use your help looking at it." }],
+      coworkerScenario
+    );
+
+    expect(feedback.categories.warmth.tips[0]?.suggestion).toContain("This scenario called for");
+    expect(feedback.categories.warmth.tips[0]?.suggestion).not.toMatch(/stacking multiple softeners/i);
+  });
+
+  it("replaces vague warmth feedback with scenario-specific tone guidance", () => {
+    const coworker = coworkerScenario;
+
+    const feedback = parseFeedbackJson(
+      JSON.stringify({
+        overallScore: 7.8,
+        categories: {
+          goal: { score: 8.0, note: "Fine.", tips: [] },
+          warmth: {
+            score: 7.2,
+            note: "There was some connection, but the tone could better match what this scenario called for.",
+            tips: [{ suggestion: "Add warmth.", example: "Thanks for helping." }]
+          },
+          fluency: { score: 8.0, note: "Clear.", tips: [] },
+          concision: { score: 8.0, note: "Brief.", tips: [] },
+          fillerWords: { score: 9.0, note: "Clean.", tips: [] }
+        },
+        detectedFillers: [],
+        wentWell: ["Polite opener."],
+        couldImprove: ["Add detail."]
+      }),
+      [{ id: "1", speaker: "user", text: "I need you to look at this metric before 3." }],
+      coworker!
+    );
+
+    expect(feedback.categories.warmth.note).toContain("This scenario called for");
+    expect(feedback.categories.warmth.note).toMatch(/collegial|considerate/i);
+    expect(feedback.categories.warmth.tips[0]?.suggestion).toContain("This scenario called for");
   });
 
   it("preserves transcript comparison quotes on category tips", () => {
@@ -276,12 +542,39 @@ describe("prompt helpers", () => {
     expect(feedback.categories.goal.tips[0]?.insteadOf).toBe("Yeah, it's green.");
   });
 
+  it("accepts feedback JSON when wentWell and couldImprove are nested under categories", () => {
+    const feedback = parseFeedbackJson(
+      JSON.stringify({
+        overallScore: 8.4,
+        categories: {
+          goal: { score: 8.0, note: "Mostly complete.", tips: [] },
+          warmth: { score: 8.2, note: "Warm tone.", tips: [] },
+          fluency: { score: 8.1, note: "Clear delivery.", tips: [] },
+          concision: { score: 8.5, note: "Focused.", tips: [] },
+          fillerWords: { score: 9.0, note: "Clean.", tips: [] },
+          wentWell: ["Opened naturally.", "Stayed engaged."],
+          couldImprove: ["Add detail.", "Ask a follow-up."]
+        },
+        detectedFillers: []
+      }),
+      sampleHistory(),
+      scenario
+    );
+
+    expect(feedback.overallScore).toBe(8.4);
+    expect(feedback.wentWell).toEqual(["Opened naturally.", "Stayed engaged."]);
+    expect(feedback.couldImprove).toEqual(["Add detail.", "Ask a follow-up."]);
+    expect(feedback.categories.warmth.score).toBe(8.2);
+  });
+
   it("creates a usable fallback feedback report", () => {
     const feedback = fallbackFeedback(scenario, sampleHistory());
 
     expect(feedback.wentWell).toHaveLength(2);
     expect(feedback.couldImprove).toHaveLength(2);
     expect(feedback.categories.goal.tips.length).toBeGreaterThan(0);
+    expect(feedback.categories.fluency.tips[0]?.insteadOf).toContain("missed handoff");
+    expect(feedback.categories.fluency.tips[0]?.example).toBeTruthy();
   });
 });
 

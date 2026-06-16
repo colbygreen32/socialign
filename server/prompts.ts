@@ -1,8 +1,37 @@
-import type { CategoryTip, ConversationMessage, FeedbackReport, FillerOccurrence, Scenario } from "../shared/types";
-import { fluencyWithFillerDeduction } from "../shared/fluency";
+import type { CategoryTip, ConversationMessage, FeedbackReport, FillerOccurrence, PacingRating, Scenario } from "../shared/types";
+import { concisionWithFillerDeduction } from "../shared/concision";
+import { fluencyWithDeliveryAdjustments } from "../shared/fluency";
+import {
+  buildClearerAlternative,
+  explainUnclearPhrase,
+  isWeakFluencyExample,
+  normalizeFluencyExample
+} from "../shared/fluency-tips";
+import {
+  buildGoalNoteFromMissed,
+  buildGoalTipsFromMissed,
+  inferMissedGoalOutcomes,
+  isGenericGoalNote,
+  isVagueGoalSuggestion,
+  shouldRebuildGoalTips,
+  enrichGoalTipTitles,
+  isWarmthCriterion
+} from "../shared/goal";
+import {
+  buildWarmthNote,
+  buildWarmthTips,
+  enrichWarmthTips,
+  isGenericWarmthNote,
+  isVagueWarmthSuggestion
+} from "../shared/warmth";
+import { isMisalignedWarmthTip, repairFluencyTip } from "../shared/tip-alignment";
+import {
+  countFillerTerms,
+  extractFillerOccurrencesFromText,
+  normalizeFillerTerm
+} from "../shared/fillers";
 
-const FILLER_REGEX =
-  /\b(u+m+|u+h+|e+r+m*|a+h+|h+m+|m+h+m+|like|you know|sort of|kind of|basically|actually|literally|i guess)\b/gi;
+export { countFillerTerms, normalizeFillerTerm } from "../shared/fillers";
 
 export const MAX_USER_TURNS = 3;
 
@@ -24,6 +53,8 @@ export function buildRolePlayPrompt(
         "Only speak as yourself in first person. Never speak from the user's perspective, repeat the user's lines, or take over the user's role. " +
         "Stay in character for the entire conversation—do not switch roles mid-conversation. " +
         "Respond naturally in 1-3 sentences. Be realistic, warm, and conversational. " +
+        "Let the user drive the conversation toward their goal — do not volunteer offers or answers that complete goal steps for them (for example, do not jump in with immediate availability, timing agreements, or solving the favor before they ask). " +
+        "Answer what they asked and react to what they said; use follow-up questions when natural, but leave the user to initiate the ask and work out timing or next steps. " +
         "Do not coach the user yet. Do not break character."
     },
     {
@@ -58,36 +89,37 @@ export function buildFeedbackPrompt(scenario: Scenario, history: ConversationMes
       content:
         `Scenario: ${scenario.title}\n` +
         `Setting: ${scenario.setting}\n` +
-        `Goal: ${scenario.goal}\n` +
-        `Success criteria: ${scenario.successCriteria.join("; ")}\n\n` +
-        `Deterministically detected user filler terms: ${detectedFillers.length ? detectedFillers.join(", ") : "none"}\n\n` +
+        `Goal: ${scenario.goal}\n\n` +
+        `Deterministically detected user filler terms: ${detectedFillers.length ? detectedFillers.join(", ") : "none"} (context-aware; "like" as in "do you like…" is not counted).\n\n` +
         `Transcript:\n${transcript}\n\n` +
         "Return JSON matching this TypeScript shape exactly: " +
-        "{ overallScore: number, categories: { goal: { score: number, note: string, tips: { suggestion: string, example: string, insteadOf?: string }[] }, warmth: { score: number, note: string, tips: { suggestion: string, example: string, insteadOf?: string }[] }, fluency: { score: number, note: string, tips: { suggestion: string, example: string, insteadOf?: string }[] }, concision: { score: number, note: string, tips: { suggestion: string, example: string, insteadOf?: string }[] }, fillerWords: { score: number, note: string, tips: { suggestion: string, example: string, insteadOf?: string }[] } }, detectedFillers: string[], wentWell: string[], couldImprove: string[] }. " +
+        "{ overallScore: number, categories: { goal: { score: number, note: string, tips: { title?: string, suggestion: string, example: string, insteadOf?: string }[] }, warmth: { score: number, note: string, tips: { suggestion: string, example: string, insteadOf?: string }[] }, fluency: { score: number, note: string, tips: { suggestion: string, example: string, insteadOf?: string }[] }, concision: { score: number, note: string, tips: { suggestion: string, example: string, insteadOf?: string }[] }, fillerWords: { score: number, note: string, tips: { suggestion: string, example: string, insteadOf?: string }[] } }, detectedFillers: string[], wentWell: string[], couldImprove: string[] }. " +
         "For each category with a score below 10.0, include 1-3 tips explaining what would have earned a higher score in that category. " +
         "Each tip must have suggestion (brief coaching note tied to the transcript) and example (a specific phrase the user could have said instead or in addition). " +
         "When a tip responds to something specific the user said, also include insteadOf: a short exact quote from one user turn in the transcript (trim lightly if needed, but keep the wording faithful). " +
-        "Omit insteadOf when the tip is general advice not tied to a particular user line. " +
+        "Omit insteadOf when the tip is general advice not tied to a particular user line — except for fluency tips, where insteadOf is always required (see below). " +
         "Every tip must fit this scenario's setting and roles and must reference what actually happened in the transcript — never reuse generic examples from unrelated situations such as work handoffs, hotel check-in, or dinner recommendations unless this scenario is about those topics. " +
         `This session is "${scenario.title}" (${scenario.userRole} talking to ${scenario.aiRole}). Goal: ${scenario.goal}. ` +
         "If a category scores 10.0, return an empty tips array for that category. " +
         "Score categories as follows: " +
-        "goal = how fully the user accomplished the scenario goal and success criteria; penalize surface-level or incomplete answers that leave key parts unfinished. " +
+        "goal = how substantially the user accomplished the scenario goal as a whole; judge the outcome, not whether they followed one exact script or checklist. Different paths can succeed if the goal was meaningfully achieved. " +
+        "When goal scores below 10.0, the goal note MUST explain which part of the scenario goal outcome was missing, skipped, or only handled superficially — never write generic notes like 'some parts were left unfinished' or 'too surface-level' without saying exactly what outcome was missing. " +
+        "Include at most 2 goal tips when goal is below 10.0. Each tip should describe one missing goal outcome in plain language tied to the transcript — not a hidden procedure or checklist step. Each goal tip must have title (short label for the missing outcome), suggestion (1-2 sentences explaining what part of the goal was not accomplished and why, referencing the transcript), and example (a specific line the user could have said to move toward that outcome in this scenario's setting). Use insteadOf only when the user partially attempted that outcome. Do not include general politeness, gratitude, warmth advice, or bonus behaviors unless the scenario goal explicitly requires them. " +
         "warmth = context-appropriate warmth and connection for this scenario, not maximum friendliness in every case. " +
-        "fluency = smooth, clear delivery that is easy to follow and well-paced, including limited filler and disfluency language; use the deterministic filler list when judging fluency impact. " +
-        "concision = right-sized responses without unnecessary words, repetition, or over-explaining; this is separate from goal completion. " +
-        "fillerWords = coaching notes and tips for detected filler/disfluency; fluency is adjusted separately by filler count after scoring. " +
+        "When warmth scores below 10.0, the warmth note MUST explain what tone this specific scenario called for based on the roles, setting, and goal, and what warmth element was missing from the user's delivery — never write generic notes like 'tone could better match what this scenario called for' without naming the expected tone and the gap. " +
+        "Include 1-3 warmth tips when warmth is below 10.0. Each warmth tip should state what tone the scenario called for, what was missing, and example (a line that would better match that tone in this setting). " +
+        "Only criticize stacked softeners or hedges when the quoted user line clearly contains two or more distinct hedges (for example both 'I was wondering' and 'could you', or 'maybe' plus 'sort of') — one polite phrase such as 'I could use your help' is not stacking. " +
+        "fluency = smooth, clear delivery that is easy to follow and well-paced. " +
+        "When fluency scores below 10.0, include 1-3 fluency tips. Every fluency tip MUST include insteadOf (exact quote from a user turn), suggestion (1-2 sentences explaining precisely WHY that quoted phrase was unclear, hard to follow, rambling, vague, or awkward — name the specific problem such as buried main point, run-on wording, vague referent, or filler interrupting the sentence; never write generic advice like 'use clearer phrasing' without citing the phrase and the reason), and example (a clearer rewrite for that same moment that keeps the user's full intent — never return a single discourse word like 'Yeah' or 'Okay' alone when the quoted phrase was longer). " +
+        "Fluency examples must fit the transcript context: if the other person already offered immediate availability, do not suggest asking them to look at something right now; instead confirm timing or refine when works. Do not call a line filler-heavy unless obvious fillers (um, uh, like, you know) are present or the setup is clearly indirect. " +
+        "The fluency note must reference a concrete clarity issue from the transcript. Do not write generic fluency notes such as 'clearer phrasing would help' unless you also name what was unclear. " +
+        "concision = right-sized responses without unnecessary words, repetition, over-explaining, or filler/disfluency language; this is separate from goal completion. Concision is adjusted separately by filler count after scoring. " +
+        "fillerWords = coaching notes and tips for detected filler/disfluency; these are merged into concision for the user-facing score. " +
         "wentWell must contain 2-3 short, specific bullet points about what the user did well in the transcript. " +
         "couldImprove must contain 2-3 short, specific bullet points about what the user could improve next time. " +
         "Scores must be on a 0.0-10.0 scale and use one decimal place, for example 7.4 or 9.1."
     }
   ];
-}
-
-export function countFillerTerms(text: string) {
-  const matches = text.match(new RegExp(FILLER_REGEX.source, "gi"));
-
-  return (matches ?? []).map(normalizeFillerTerm);
 }
 
 export function extractFillerOccurrences(history: ConversationMessage[], contextChars = 50): FillerOccurrence[] {
@@ -98,33 +130,7 @@ export function extractFillerOccurrences(history: ConversationMessage[], context
       continue;
     }
 
-    const text = message.text;
-    const regex = new RegExp(FILLER_REGEX.source, "gi");
-
-    for (const match of text.matchAll(regex)) {
-      const filler = match[0];
-      const start = match.index ?? 0;
-      const end = start + filler.length;
-      const beforeStart = Math.max(0, start - contextChars);
-      const afterEnd = Math.min(text.length, end + contextChars);
-
-      let before = text.slice(beforeStart, start);
-      let after = text.slice(end, afterEnd);
-
-      if (beforeStart > 0) {
-        before = `…${before.trimStart()}`;
-      }
-      if (afterEnd < text.length) {
-        after = `${after.trimEnd()}…`;
-      }
-
-      occurrences.push({
-        term: normalizeFillerTerm(filler),
-        before,
-        filler,
-        after
-      });
-    }
+    occurrences.push(...extractFillerOccurrencesFromText(message.text, contextChars));
   }
 
   return occurrences;
@@ -136,43 +142,55 @@ export function fallbackFeedback(scenario: Scenario, history: ConversationMessag
   const tips = buildScenarioFallbackTips(scenario, fillers);
 
   const fillerOccurrences = extractFillerOccurrences(history);
+  const fluencyTips = buildFluencyTipsFromHistory(history);
+  const goalMissed = inferMissedGoalOutcomes(scenario, history);
+  const goalTips = buildGoalTipsFromMissed(goalMissed, scenario, history);
+  const warmthTips = enrichWarmthTips(tips.warmth, scenario, history);
+  const { categories, pacingWpm, pacingRating } = applyCategoryAdjustments(
+    {
+      goal: {
+        score: 7.0,
+        note: buildGoalNoteFromMissed(goalMissed),
+        tips: goalTips
+      },
+      warmth: {
+        score: 7.2,
+        note: buildWarmthNote(scenario, history),
+        tips: warmthTips
+      },
+      fluency: {
+        score: 7.4,
+        note: fluencyTips[0]?.insteadOf
+          ? `Some wording was hard to follow on the first listen, especially "${truncateQuoteForNote(fluencyTips[0].insteadOf)}".`
+          : "Your ideas came through, but a few phrases were harder to follow than they needed to be.",
+        tips: fluencyTips.length ? fluencyTips : tips.fluency
+      },
+      concision: {
+        score: 7.4,
+        note: fillers.length
+          ? `Keep each turn focused on what moves the conversation forward. Watch for repeated filler terms such as ${fillers.slice(0, 3).join(", ")}.`
+          : "Keep each turn focused on what moves the conversation forward without extra repetition.",
+        tips: fillers.length ? [...tips.concision, ...tips.fillerWords] : tips.concision
+      },
+      fillerWords: {
+        score: 8.2,
+        note: fillers.length
+          ? `Watch for repeated filler terms such as ${fillers.slice(0, 3).join(", ")}.`
+          : "No obvious filler terms were detected in the transcript.",
+        tips: tips.fillerWords
+      }
+    },
+    fillerOccurrences,
+    history
+  );
 
   return {
     overallScore: toOneDecimal(7.2 - Math.min(1.2, fillerPenalty / 2)),
-    categories: mergeFluencyWithFillerWords(
-      {
-        goal: {
-          score: 7.0,
-          note: "Some parts of the scenario goal were addressed, but important pieces were left unfinished or too surface-level.",
-          tips: tips.goal
-        },
-        warmth: {
-          score: 7.2,
-          note: "There was some connection, but the tone could better match what this scenario called for.",
-          tips: tips.warmth
-        },
-        fluency: {
-          score: 7.4,
-          note: "Your ideas came through, but smoother pacing and clearer phrasing would help.",
-          tips: tips.fluency
-        },
-        concision: {
-          score: 7.4,
-          note: "Keep each turn focused on what moves the conversation forward without extra repetition.",
-          tips: tips.concision
-        },
-        fillerWords: {
-          score: 8.2,
-          note: fillers.length
-            ? `Watch for repeated filler terms such as ${fillers.slice(0, 3).join(", ")}.`
-            : "No obvious filler terms were detected in the transcript.",
-          tips: tips.fillerWords
-        }
-      },
-      fillerOccurrences
-    ),
+    categories,
     detectedFillers: fillers,
     fillerOccurrences,
+    pacingWpm,
+    pacingRating,
     wentWell: tips.wentWell,
     couldImprove: tips.couldImprove
   };
@@ -500,7 +518,7 @@ export function parseFeedbackJson(raw: string, history: ConversationMessage[], s
   }
 
   try {
-    const parsed = JSON.parse(cleaned) as FeedbackReport;
+    const parsed = coerceFeedbackShape(JSON.parse(cleaned));
     if (
       typeof parsed.overallScore === "number" &&
       parsed.categories?.goal &&
@@ -511,26 +529,32 @@ export function parseFeedbackJson(raw: string, history: ConversationMessage[], s
       Array.isArray(parsed.wentWell) &&
       Array.isArray(parsed.couldImprove)
     ) {
+      const fillerOccurrences = extractFillerOccurrences(history);
+      const { categories, pacingWpm, pacingRating } = applyCategoryAdjustments(
+        {
+          goal: normalizeGoalCategory(parsed.categories.goal, scenario, history),
+          warmth: normalizeWarmthCategory(parsed.categories.warmth, scenario, history),
+          fluency: normalizeFluencyCategory(parsed.categories.fluency, history),
+          concision: normalizeCategory(parsed.categories.concision),
+          fillerWords: normalizeCategory(parsed.categories.fillerWords)
+        },
+        fillerOccurrences,
+        history
+      );
+
       const normalized: FeedbackReport = {
         ...parsed,
         overallScore: normalizeScore(parsed.overallScore),
-        categories: mergeFluencyWithFillerWords(
-          {
-            goal: normalizeCategory(parsed.categories.goal),
-            warmth: normalizeCategory(parsed.categories.warmth),
-            fluency: normalizeCategory(parsed.categories.fluency),
-            concision: normalizeCategory(parsed.categories.concision),
-            fillerWords: normalizeCategory(parsed.categories.fillerWords)
-          },
-          extractFillerOccurrences(history)
-        ),
+        categories,
+        pacingWpm,
+        pacingRating,
         wentWell: normalizeBulletList(parsed.wentWell, 3),
         couldImprove: normalizeBulletList(parsed.couldImprove, 3),
         detectedFillers: mergeFillers(
           deterministicFillers,
           Array.isArray(parsed.detectedFillers) ? parsed.detectedFillers : []
         ),
-        fillerOccurrences: extractFillerOccurrences(history)
+        fillerOccurrences
       };
 
       while (normalized.wentWell.length < 2) {
@@ -552,13 +576,56 @@ export function parseFeedbackJson(raw: string, history: ConversationMessage[], s
   return fallbackFeedback(scenario, history);
 }
 
-function mergeFluencyWithFillerWords(
+function coerceFeedbackShape(parsed: unknown): FeedbackReport {
+  if (!parsed || typeof parsed !== "object") {
+    return { overallScore: NaN, categories: {} as FeedbackReport["categories"], wentWell: [], couldImprove: [], detectedFillers: [], fillerOccurrences: [] };
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const categories = record.categories;
+  if (!categories || typeof categories !== "object") {
+    return record as FeedbackReport;
+  }
+
+  const categoryRecord = categories as Record<string, unknown>;
+  const hoisted: Record<string, unknown> = { ...record };
+  let cleanedCategories = { ...categoryRecord };
+
+  for (const key of ["wentWell", "couldImprove", "detectedFillers"] as const) {
+    if (!Array.isArray(hoisted[key]) && Array.isArray(cleanedCategories[key])) {
+      hoisted[key] = cleanedCategories[key];
+      const { [key]: _removed, ...rest } = cleanedCategories;
+      cleanedCategories = rest;
+    }
+  }
+
+  hoisted.categories = cleanedCategories;
+  return hoisted as FeedbackReport;
+}
+
+function applyCategoryAdjustments(
   categories: FeedbackReport["categories"],
-  fillerOccurrences: FillerOccurrence[]
-): FeedbackReport["categories"] {
+  fillerOccurrences: FillerOccurrence[],
+  history: ConversationMessage[]
+): { categories: FeedbackReport["categories"]; pacingWpm: number | null; pacingRating: PacingRating } {
+  const { category: fluency, pacingWpm, pacingRating } = fluencyWithDeliveryAdjustments(
+    categories.fluency,
+    history
+  );
+  const concision = concisionWithFillerDeduction(
+    categories.concision,
+    categories.fillerWords,
+    fillerOccurrences
+  );
+
   return {
-    ...categories,
-    fluency: fluencyWithFillerDeduction(categories.fluency, categories.fillerWords, fillerOccurrences)
+    categories: {
+      ...categories,
+      fluency,
+      concision
+    },
+    pacingWpm,
+    pacingRating
   };
 }
 
@@ -582,27 +649,6 @@ function mergeFillers(...fillerGroups: string[][]) {
   return [...new Set(fillerGroups.flat().map(normalizeFillerTerm).filter(Boolean))];
 }
 
-function normalizeFillerTerm(term: string) {
-  const normalized = term.toLowerCase().trim();
-  if (/^u+m+$/.test(normalized)) {
-    return "um";
-  }
-  if (/^u+h+$/.test(normalized)) {
-    return "uh";
-  }
-  if (/^a+h+$/.test(normalized)) {
-    return "ah";
-  }
-  if (/^e+r+m*$/.test(normalized)) {
-    return "erm";
-  }
-  if (/^h+m+$/.test(normalized) || /^m+h+m+$/.test(normalized)) {
-    return "hm";
-  }
-
-  return normalized;
-}
-
 function normalizeBulletList(items: unknown, maxItems: number) {
   if (!Array.isArray(items)) {
     return [];
@@ -623,6 +669,219 @@ function normalizeCategory(category: { score?: number; note?: string; tips?: unk
   };
 }
 
+function normalizeGoalCategory(
+  category: { score?: number; note?: string; tips?: unknown },
+  scenario: Scenario,
+  history: ConversationMessage[]
+) {
+  const score = normalizeScore(category.score);
+  const missed = inferMissedGoalOutcomes(scenario, history);
+  const parsedTips = score >= 10 ? [] : normalizeGoalTips(category.tips, scenario);
+  let tips: CategoryTip[] = [];
+  if (score < 10) {
+    if (parsedTips.length > 0) {
+      tips = enrichGoalTipTitles(parsedTips, missed);
+    } else if (shouldRebuildGoalTips(parsedTips)) {
+      tips = buildGoalTipsFromMissed(missed, scenario, history);
+    } else {
+      tips = enrichGoalTipTitles(parsedTips, missed);
+    }
+  }
+
+  if (score < 10 && tips.length === 0) {
+    tips = buildGoalTipsFromMissed(missed, scenario, history);
+  }
+
+  let note = typeof category.note === "string" && category.note.trim() ? category.note.trim() : "No note provided.";
+  if (score < 10 && isGenericGoalNote(note)) {
+    note = buildGoalNoteFromMissed(missed);
+  }
+
+  return {
+    score,
+    note,
+    tips
+  };
+}
+
+function normalizeGoalTips(tips: unknown, scenario: Scenario) {
+  return normalizeCategoryTips(tips)
+    .filter((tip) => Boolean(tip.suggestion) && Boolean(tip.example))
+    .filter((tip) => !isWarmthCriterion(tip.title ?? tip.suggestion))
+    .filter((tip) => Boolean(tip.title) || Boolean(tip.insteadOf) || !isVagueGoalSuggestion(tip.suggestion, scenario))
+    .slice(0, 2);
+}
+
+function normalizeWarmthCategory(
+  category: { score?: number; note?: string; tips?: unknown },
+  scenario: Scenario,
+  history: ConversationMessage[]
+) {
+  const score = normalizeScore(category.score);
+  let tips = score >= 10 ? [] : normalizeWarmthTips(category.tips, scenario);
+
+  if (score < 10 && tips.length === 0) {
+    tips = buildWarmthTips(scenario, history);
+  } else if (score < 10) {
+    tips = enrichWarmthTips(tips, scenario, history);
+  }
+
+  let note = typeof category.note === "string" && category.note.trim() ? category.note.trim() : "No note provided.";
+  if (score < 10 && isGenericWarmthNote(note)) {
+    note = buildWarmthNote(scenario, history);
+  }
+
+  return {
+    score,
+    note,
+    tips
+  };
+}
+
+function normalizeWarmthTips(tips: unknown, scenario: Scenario) {
+  return normalizeCategoryTips(tips)
+    .filter((tip) => Boolean(tip.suggestion) && Boolean(tip.example))
+    .filter((tip) => !isVagueWarmthSuggestion(tip.suggestion, scenario))
+    .filter((tip) => !isMisalignedWarmthTip(tip.suggestion, tip.insteadOf));
+}
+
+function normalizeFluencyCategory(
+  category: { score?: number; note?: string; tips?: unknown },
+  history: ConversationMessage[]
+) {
+  const score = normalizeScore(category.score);
+  const rawTips = score >= 10 ? [] : normalizeCategoryTips(category.tips);
+  let tips = score >= 10 ? [] : normalizeFluencyTips(category.tips, history);
+
+  if (score < 10 && tips.length === 0 && (isGenericFluencyNote(category.note ?? "") || rawTips.length > 0)) {
+    tips = buildFluencyTipsFromHistory(history);
+  }
+
+  let note = typeof category.note === "string" && category.note.trim() ? category.note.trim() : "No note provided.";
+  if (score < 10 && isGenericFluencyNote(note) && tips[0]?.insteadOf) {
+    note = `Some wording was hard to follow on the first listen, especially "${truncateQuoteForNote(tips[0].insteadOf)}".`;
+  }
+
+  return {
+    score,
+    note,
+    tips
+  };
+}
+
+function normalizeFluencyTips(tips: unknown, history: ConversationMessage[]) {
+  return normalizeCategoryTips(tips)
+    .filter((tip) => Boolean(tip.insteadOf) && Boolean(tip.example) && Boolean(tip.suggestion))
+    .filter((tip) => quoteAppearsInUserTranscript(tip.insteadOf!, history))
+    .filter((tip) => !isVagueFluencySuggestion(tip.suggestion, tip.insteadOf))
+    .map((tip) => {
+      let example = tip.example;
+
+      if (tip.insteadOf && isWeakFluencyExample(example, tip.insteadOf)) {
+        example = buildClearerAlternative(tip.insteadOf);
+      } else {
+        example = normalizeFluencyExample(example);
+      }
+
+      return repairFluencyTip(
+        {
+          ...tip,
+          example
+        },
+        history
+      );
+    })
+    .filter((tip): tip is CategoryTip => Boolean(tip))
+    .filter((tip) => Boolean(tip.insteadOf) && !isWeakFluencyExample(tip.example, tip.insteadOf));
+}
+
+function isGenericFluencyNote(note: string) {
+  return /clearer phrasing|smoother pacing|would help|easier to follow/i.test(note) && !/["“]/.test(note);
+}
+
+function isVagueFluencySuggestion(suggestion: string, insteadOf?: string) {
+  if (!insteadOf) {
+    return true;
+  }
+
+  const trimmed = suggestion.trim();
+  if (!trimmed) {
+    return true;
+  }
+
+  return (
+    /^(use |try |be |need |work on |aim for )?(clearer|more clear|better) phrasing/i.test(trimmed) ||
+    /^your phrasing (could|should) be clearer/i.test(trimmed) ||
+    (/clearer phrasing/i.test(trimmed) && trimmed.length < 90)
+  );
+}
+
+function quoteAppearsInUserTranscript(quote: string, history: ConversationMessage[]) {
+  const normalizedQuote = normalizeTranscriptQuote(quote);
+  if (!normalizedQuote) {
+    return false;
+  }
+
+  return history.some(
+    (message) =>
+      message.speaker === "user" && normalizeTranscriptQuote(message.text).includes(normalizedQuote)
+  );
+}
+
+function normalizeTranscriptQuote(text: string) {
+  return text
+    .toLowerCase()
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function truncateQuoteForNote(quote: string, maxLength = 72) {
+  const trimmed = quote.trim();
+  if (trimmed.length <= maxLength) {
+    return trimmed;
+  }
+
+  return `${trimmed.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+function buildFluencyTipsFromHistory(history: ConversationMessage[]): CategoryTip[] {
+  const userTurns = history.filter((message) => message.speaker === "user" && message.text.trim());
+  if (userTurns.length === 0) {
+    return [];
+  }
+
+  const turn = userTurns.reduce((longest, current) =>
+    scoreFluencyCandidate(current.text) > scoreFluencyCandidate(longest.text) ? current : longest
+  );
+  const quote = turn.text.trim();
+  const suggestion = explainUnclearPhrase(quote);
+  const example = buildClearerAlternative(quote);
+
+  return [
+    {
+      insteadOf: quote,
+      suggestion,
+      example
+    }
+  ];
+}
+
+function scoreFluencyCandidate(text: string) {
+  const trimmed = text.trim();
+  const words = trimmed.split(/\s+/).length;
+  const fillerCount = countFillerTerms(trimmed).length;
+  const clauseCount = trimmed.split(/,|;|—|-/).length;
+  let score = words + fillerCount * 4 + clauseCount * 2;
+
+  if (!/[.!?]$/.test(trimmed) && words > 10) {
+    score += 6;
+  }
+
+  return score;
+}
+
 function normalizeCategoryTips(tips: unknown) {
   if (!Array.isArray(tips)) {
     return [];
@@ -630,10 +889,11 @@ function normalizeCategoryTips(tips: unknown) {
 
   return tips
     .filter(
-      (tip): tip is { suggestion?: string; example?: string; insteadOf?: string } =>
+      (tip): tip is { title?: string; suggestion?: string; example?: string; insteadOf?: string } =>
         Boolean(tip) && typeof tip === "object" && ("suggestion" in tip || "example" in tip)
     )
     .map((tip) => ({
+      title: typeof tip.title === "string" && tip.title.trim() ? tip.title.trim() : undefined,
       suggestion: typeof tip.suggestion === "string" && tip.suggestion.trim() ? tip.suggestion.trim() : "",
       example: typeof tip.example === "string" && tip.example.trim() ? tip.example.trim() : "",
       insteadOf: typeof tip.insteadOf === "string" && tip.insteadOf.trim() ? tip.insteadOf.trim() : undefined

@@ -30,7 +30,7 @@ describe("conversation helpers", () => {
     expect(conversation.completedAt).toBeNull();
   });
 
-  it("stores transcript text without word timings", () => {
+  it("stores transcript text without word timings and adds per-turn speech wpm", () => {
     expect(
       transcriptForStorage([
         {
@@ -38,8 +38,17 @@ describe("conversation helpers", () => {
           speaker: "user",
           text: "Hello",
           wordTimings: [{ word: "Hello", start: 0, end: 0.4 }]
+        },
+        {
+          id: "2",
+          speaker: "user",
+          text: "One two three four five six seven eight nine ten.",
+          speechActiveMs: 10_000
         }
       ])
-    ).toEqual([{ id: "1", speaker: "user", text: "Hello" }]);
+    ).toEqual([
+      { id: "1", speaker: "user", text: "Hello" },
+      { id: "2", speaker: "user", text: "One two three four five six seven eight nine ten.", speechActiveMs: 10_000, speechWpm: 60 }
+    ]);
   });
 });

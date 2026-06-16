@@ -1,4 +1,5 @@
 import type { Scenario } from "../shared/types";
+import { scoreTier } from "../shared/score";
 
 export function DifficultyChip({ difficulty }: { difficulty: Scenario["difficulty"] }) {
   return <strong className={`difficulty-chip ${difficulty}`}>{difficulty}</strong>;
@@ -13,7 +14,7 @@ export function BestScoreRing({ score }: { score?: number | null }) {
   return (
     <div
       aria-label={hasScore ? `Best score ${label} out of 10` : "No score yet"}
-      className={`best-score-ring${hasScore ? "" : " best-score-ring-empty"}`}
+      className={`best-score-ring best-score-ring--${hasScore ? scoreTier(normalizedScore) : "empty"}${hasScore ? "" : " best-score-ring-empty"}`}
       role="img"
     >
       <svg aria-hidden="true" className="best-score-ring-svg" viewBox="0 0 36 36">
