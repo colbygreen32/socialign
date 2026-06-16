@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { fetchAuthSession, getCurrentUser, signOut } from "aws-amplify/auth";
+import { getCurrentUser, signOut } from "aws-amplify/auth";
 import type { User } from "../../shared/types";
-import { authFetch } from "./api";
+import { authFetch, getAuthSession } from "./api";
 import { configureAmplify, isAuthConfigured } from "./amplify";
 
 interface AuthContextValue {
@@ -26,29 +26,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    configureAmplify();
-    const session = await fetchAuthSession();
-    if (!session.tokens?.idToken) {
+    try {
+      configureAmplify();
+      const session = await getAuthSession();
+      if (!session.tokens?.idToken) {
+        setUser(null);
+        return;
+      }
+
+      await getCurrentUser();
+      const response = await authFetch("/api/me");
+      if (!response.ok) {
+        throw new Error("Could not load user profile.");
+      }
+
+      setUser((await response.json()) as User);
+    } catch {
       setUser(null);
+    } finally {
       setLoading(false);
-      return;
     }
-
-    await getCurrentUser();
-    const response = await authFetch("/api/me");
-    if (!response.ok) {
-      throw new Error("Could not load user profile.");
-    }
-
-    setUser((await response.json()) as User);
-    setLoading(false);
   }, [configured]);
 
   useEffect(() => {
-    refreshUser().catch(() => {
-      setUser(null);
-      setLoading(false);
-    });
+    void refreshUser();
   }, [refreshUser]);
 
   const signOutUser = useCallback(async () => {

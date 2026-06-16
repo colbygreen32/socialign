@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { fetchAuthSession } from "aws-amplify/auth";
 import { configureAmplify } from "../auth/amplify";
+import { getAuthSession } from "../auth/api";
 import { useAuth } from "../auth/AuthProvider";
 
 export default function AuthCallbackPage() {
@@ -11,7 +11,7 @@ export default function AuthCallbackPage() {
 
   useEffect(() => {
     configureAmplify();
-    fetchAuthSession()
+    getAuthSession()
       .then(async (session) => {
         if (!session.tokens?.idToken) {
           throw new Error("No session was created.");
