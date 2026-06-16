@@ -103,6 +103,38 @@ export interface FeedbackReport {
   couldImprove: string[];
 }
 
+export type FeedbackCategoryKey = keyof FeedbackReport["categories"];
+
+export type FeedbackIssueTarget =
+  | { type: "category"; category: FeedbackCategoryKey }
+  | { type: "tip"; category: FeedbackCategoryKey; tipIndex: number }
+  | { type: "wentWell" }
+  | { type: "couldImprove" }
+  | { type: "transcript" }
+  | { type: "transcriptTurn"; turnIndex: number; messageId: string };
+
+export interface FeedbackIssue {
+  id: string;
+  conversationId: string;
+  userId: string;
+  scenarioId: string;
+  target: FeedbackIssueTarget;
+  comment: string;
+  addressed: boolean;
+  createdAt: string;
+  addressedAt: string | null;
+}
+
+export interface CreateFeedbackIssueRequest {
+  conversationId: string;
+  target: FeedbackIssueTarget;
+  comment: string;
+}
+
+export interface CreateFeedbackIssueResponse {
+  issue: FeedbackIssue;
+}
+
 export interface ScenarioDetailResponse {
   scenario: Scenario;
   bestConversation: Conversation | null;

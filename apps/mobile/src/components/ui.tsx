@@ -1,16 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Animated,
+  Dimensions,
+  Easing,
+  Keyboard,
   Modal,
+  Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
+  type LayoutChangeEvent,
   type PressableProps,
   type TextStyle,
   type ViewStyle
 } from "react-native";
 import type React from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Scenario } from "@socialign/shared/types";
 import { scoreTier } from "@socialign/shared/score";
 
@@ -462,6 +469,52 @@ const styles = StyleSheet.create({
 });
 
 const SHEET_SLIDE_DISTANCE = 320;
+const INITIAL_SHEET_OFFSET = Dimensions.get("window").height;
+
+function runOpenAnimation(
+  backdropOpacity: Animated.Value,
+  panelTranslateY: Animated.Value,
+  slideDistance: number
+) {
+  backdropOpacity.setValue(0);
+  panelTranslateY.setValue(slideDistance);
+
+  return Animated.parallel([
+    Animated.timing(backdropOpacity, {
+      toValue: 1,
+      duration: 200,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true
+    }),
+    Animated.timing(panelTranslateY, {
+      toValue: 0,
+      duration: 340,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true
+    })
+  ]);
+}
+
+function runCloseAnimation(
+  backdropOpacity: Animated.Value,
+  panelTranslateY: Animated.Value,
+  slideDistance: number
+) {
+  return Animated.parallel([
+    Animated.timing(backdropOpacity, {
+      toValue: 0,
+      duration: 180,
+      easing: Easing.in(Easing.quad),
+      useNativeDriver: true
+    }),
+    Animated.timing(panelTranslateY, {
+      toValue: slideDistance,
+      duration: 280,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true
+    })
+  ]);
+}
 
 export function BottomSheetModal({
   visible,
@@ -477,51 +530,129 @@ export function BottomSheetModal({
   children: React.ReactNode;
 }) {
   const backdropOpacity = useRef(new Animated.Value(0)).current;
-  const panelTranslateY = useRef(new Animated.Value(SHEET_SLIDE_DISTANCE)).current;
+  const panelTranslateY = useRef(new Animated.Value(INITIAL_SHEET_OFFSET)).current;
+  const panelHeightRef = useRef(SHEET_SLIDE_DISTANCE);
+  const pendingOpenRef = useRef(false);
+  const animationRef = useRef<Animated.CompositeAnimation | null>(null);
+  const keyboardLift = useRef(new Animated.Value(0)).current;
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [mounted, setMounted] = useState(visible);
+  const insets = useSafeAreaInsets();
+  const panelTranslateYWithKeyboard = useRef(Animated.add(panelTranslateY, keyboardLift)).current;
+  const keyboardFillHeight = keyboardHeight > 0 ? keyboardHeight + insets.bottom : 0;
+
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    // Wait until the keyboard is fully hidden before dropping the panel so taps on
+    // buttons above the keyboard still land while the keyboard is dismissing.
+    const hideEvent = "keyboardDidHide";
+
+    const showSubscription = Keyboard.addListener(showEvent, (event) => {
+      setKeyboardHeight(event.endCoordinates.height);
+      Animated.timing(keyboardLift, {
+        toValue: -event.endCoordinates.height,
+        duration: Platform.OS === "ios" ? event.duration ?? 250 : 250,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true
+      }).start();
+    });
+
+    const hideSubscription = Keyboard.addListener(hideEvent, (event) => {
+      setKeyboardHeight(0);
+      Animated.timing(keyboardLift, {
+        toValue: 0,
+        duration: Platform.OS === "ios" ? event.duration ?? 220 : 220,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true
+      }).start();
+    });
+
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, [keyboardLift]);
 
   useEffect(() => {
     if (visible) {
+      pendingOpenRef.current = true;
       setMounted(true);
-      backdropOpacity.setValue(0);
-      panelTranslateY.setValue(SHEET_SLIDE_DISTANCE);
-      Animated.parallel([
-        Animated.timing(backdropOpacity, {
-          toValue: 1,
-          duration: 160,
-          useNativeDriver: true
-        }),
-        Animated.timing(panelTranslateY, {
-          toValue: 0,
-          duration: 280,
-          useNativeDriver: true
-        })
-      ]).start();
       return;
     }
 
+    keyboardLift.setValue(0);
+    setKeyboardHeight(0);
+  }, [visible, keyboardLift]);
+
+  useEffect(() => {
+    if (!mounted || !visible || !pendingOpenRef.current) {
+      return;
+    }
+
+    const fallbackTimer = setTimeout(() => {
+      if (!pendingOpenRef.current) {
+        return;
+      }
+
+      pendingOpenRef.current = false;
+      startOpenAnimation(panelHeightRef.current);
+    }, 48);
+
+    return () => clearTimeout(fallbackTimer);
+  }, [mounted, visible]);
+
+  useEffect(() => {
     if (!mounted) {
       return;
     }
 
-    Animated.parallel([
-      Animated.timing(backdropOpacity, {
-        toValue: 0,
-        duration: 140,
-        useNativeDriver: true
-      }),
-      Animated.timing(panelTranslateY, {
-        toValue: SHEET_SLIDE_DISTANCE,
-        duration: 220,
-        useNativeDriver: true
-      })
-    ]).start(({ finished }) => {
+    if (visible) {
+      return;
+    }
+
+    animationRef.current?.stop();
+    const animation = runCloseAnimation(backdropOpacity, panelTranslateY, panelHeightRef.current);
+    animationRef.current = animation;
+
+    animation.start(({ finished }) => {
       if (finished) {
+        Keyboard.dismiss();
+        keyboardLift.setValue(0);
+        setKeyboardHeight(0);
         setMounted(false);
         onDismissed?.();
       }
     });
+
+    return () => {
+      animation.stop();
+    };
   }, [visible, mounted, backdropOpacity, onDismissed, panelTranslateY]);
+
+  function startOpenAnimation(slideDistance: number) {
+    animationRef.current?.stop();
+    const animation = runOpenAnimation(backdropOpacity, panelTranslateY, slideDistance);
+    animationRef.current = animation;
+    animation.start();
+  }
+
+  function handlePanelLayout(event: LayoutChangeEvent) {
+    const height = event.nativeEvent.layout.height;
+    if (height <= 0) {
+      return;
+    }
+
+    panelHeightRef.current = height;
+
+    if (!visible || !pendingOpenRef.current) {
+      return;
+    }
+
+    pendingOpenRef.current = false;
+    requestAnimationFrame(() => {
+      startOpenAnimation(height);
+    });
+  }
 
   if (!mounted) {
     return null;
@@ -529,12 +660,39 @@ export function BottomSheetModal({
 
   return (
     <Modal animationType="none" transparent visible onRequestClose={onRequestClose}>
-      <View style={bottomSheetStyles.root}>
-        <Pressable accessibilityRole="button" style={bottomSheetStyles.backdropPressable} onPress={onRequestClose}>
+      <View pointerEvents="box-none" style={bottomSheetStyles.root}>
+        <Pressable
+          accessibilityRole="button"
+          style={bottomSheetStyles.backdropPressable}
+          onPress={onRequestClose}
+        >
           <Animated.View pointerEvents="none" style={[bottomSheetStyles.backdrop, { opacity: backdropOpacity }]} />
         </Pressable>
-        <Animated.View style={[bottomSheetStyles.panel, panelStyle, { transform: [{ translateY: panelTranslateY }] }]}>
-          {children}
+        <Animated.View
+          onLayout={handlePanelLayout}
+          style={[
+            bottomSheetStyles.panel,
+            panelStyle,
+            { transform: [{ translateY: panelTranslateYWithKeyboard }] }
+          ]}
+        >
+          <ScrollView
+            keyboardDismissMode="none"
+            keyboardShouldPersistTaps="always"
+            nestedScrollEnabled
+            showsVerticalScrollIndicator={false}
+          >
+            {children}
+          </ScrollView>
+          {keyboardFillHeight > 0 ? (
+            <View
+              pointerEvents="none"
+              style={[
+                bottomSheetStyles.keyboardFill,
+                { bottom: -keyboardFillHeight, height: keyboardFillHeight }
+              ]}
+            />
+          ) : null}
         </Animated.View>
       </View>
     </Modal>
@@ -547,7 +705,8 @@ const bottomSheetStyles = StyleSheet.create({
     justifyContent: "flex-end"
   },
   backdropPressable: {
-    ...StyleSheet.absoluteFillObject
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 0
   },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
@@ -557,6 +716,82 @@ const bottomSheetStyles = StyleSheet.create({
     backgroundColor: "#ffffff",
     borderTopLeftRadius: 18,
     borderTopRightRadius: 18,
-    maxHeight: "78%"
+    maxHeight: "78%",
+    overflow: "visible",
+    zIndex: 1
+  },
+  keyboardFill: {
+    backgroundColor: "#ffffff",
+    left: 0,
+    position: "absolute",
+    right: 0
+  }
+});
+
+export function FeedbackIssueButton({
+  disabled = false,
+  onPress,
+  placement = "top-right"
+}: {
+  disabled?: boolean;
+  onPress: () => void;
+  placement?: "top-right" | "bottom-right" | "inline";
+}) {
+  return (
+    <Pressable
+      accessibilityLabel="Report an issue with this feedback"
+      accessibilityRole="button"
+      disabled={disabled}
+      hitSlop={8}
+      onPress={onPress}
+      style={[
+        feedbackIssueButtonStyles.button,
+        placement === "inline"
+          ? feedbackIssueButtonStyles.buttonInline
+          : placement === "bottom-right"
+            ? feedbackIssueButtonStyles.buttonBottomRight
+            : feedbackIssueButtonStyles.buttonTopRight,
+        disabled ? feedbackIssueButtonStyles.buttonDisabled : null
+      ]}
+    >
+      <Text style={feedbackIssueButtonStyles.label}>?</Text>
+    </Pressable>
+  );
+}
+
+const feedbackIssueButtonStyles = StyleSheet.create({
+  button: {
+    alignItems: "center",
+    backgroundColor: "#ffffff",
+    borderColor: "#c8d4cb",
+    borderRadius: 999,
+    borderWidth: 1,
+    height: 24,
+    justifyContent: "center",
+    width: 24,
+    zIndex: 1
+  },
+  buttonTopRight: {
+    position: "absolute",
+    right: 10,
+    top: 10
+  },
+  buttonBottomRight: {
+    bottom: 10,
+    position: "absolute",
+    right: 10
+  },
+  buttonInline: {
+    height: 22,
+    width: 22
+  },
+  buttonDisabled: {
+    opacity: 0.45
+  },
+  label: {
+    color: "#5a7066",
+    fontSize: 13,
+    fontWeight: "900",
+    lineHeight: 15
   }
 });

@@ -9,9 +9,11 @@ import {
   completeConversation,
   getBestScoresByScenarioForUserId,
   getBestCompletedConversationForScenario,
+  getConversationById,
   insertConversation,
   updateConversationTranscript
 } from "./conversations";
+import { createFeedbackIssueId, insertFeedbackIssue, parseFeedbackIssueTarget } from "./feedback-issues";
 import { buildFeedbackPrompt, buildRolePlayPrompt, MAX_USER_TURNS, parseFeedbackJson } from "./prompts";
 import { generateScenario } from "./generate-scenario";
 import { getScenarioById, insertScenario, listScenarios } from "./scenarios";
@@ -19,6 +21,7 @@ import { getElevenLabsVoiceId } from "./voice-profiles";
 import { getOrCreateUserFromAuth } from "./users";
 import type {
   ConversationMessage,
+  CreateFeedbackIssueResponse,
   FeedbackReport,
   OpeningResponse,
   Scenario,
@@ -233,6 +236,61 @@ app.post("/api/feedback", async (req, res) => {
     }
 
     return res.json(feedback);
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+app.post("/api/feedback-issues", async (req, res) => {
+  try {
+    const user = await getOrCreateUserFromAuth(req.auth!);
+    const conversationId = stringField(req.body.conversationId);
+
+    if (!conversationId) {
+      return res.status(400).json({ error: "Conversation id is required." });
+    }
+
+    const conversation = await getConversationById(conversationId);
+    if (!conversation) {
+      return res.status(404).json({ error: "Conversation not found." });
+    }
+
+    if (conversation.userId !== user.id) {
+      return res.status(403).json({ error: "You can only report issues for your own conversations." });
+    }
+
+    const comment = stringField(req.body.comment);
+    if (!comment) {
+      return res.status(400).json({ error: "Comment is required." });
+    }
+
+    if (comment.length > 2000) {
+      return res.status(400).json({ error: "Comment must be 2000 characters or fewer." });
+    }
+
+    let target;
+    try {
+      target = parseFeedbackIssueTarget(req.body.target);
+    } catch (parseError) {
+      return res.status(400).json({
+        error: parseError instanceof Error ? parseError.message : "Invalid feedback issue target."
+      });
+    }
+
+    const issue = await insertFeedbackIssue({
+      id: createFeedbackIssueId(),
+      conversationId: conversation.id,
+      userId: user.id,
+      scenarioId: conversation.scenarioId,
+      target,
+      comment,
+      addressed: false,
+      createdAt: new Date().toISOString(),
+      addressedAt: null
+    });
+
+    const response: CreateFeedbackIssueResponse = { issue };
+    return res.status(201).json(response);
   } catch (error) {
     return handleError(res, error);
   }

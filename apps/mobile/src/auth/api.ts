@@ -1,6 +1,6 @@
 import { fetchAuthSession } from "aws-amplify/auth";
 import * as FileSystem from "expo-file-system/legacy";
-import type { TurnResponse } from "@socialign/shared/types";
+import type { CreateFeedbackIssueRequest, CreateFeedbackIssueResponse, TurnResponse } from "@socialign/shared/types";
 import { API_BASE_URL } from "@/lib/config";
 
 const DEFAULT_TIMEOUT_MS = 12_000;
@@ -110,4 +110,18 @@ export async function uploadTurnRecording(uri: string, fields: Record<string, st
   }
 
   return JSON.parse(result.body) as TurnResponse;
+}
+
+export async function submitFeedbackIssue(input: CreateFeedbackIssueRequest) {
+  const response = await authFetch(`${API_BASE_URL}/api/feedback-issues`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input)
+  });
+
+  if (!response.ok) {
+    throw new Error(await readApiError(response));
+  }
+
+  return (await response.json()) as CreateFeedbackIssueResponse;
 }

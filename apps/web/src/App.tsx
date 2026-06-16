@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import type {
   Conversation,
   ConversationMessage,
+  FeedbackIssueTarget,
   FeedbackReport,
   FillerOccurrence,
   OpeningResponse,
@@ -12,11 +13,14 @@ import type {
   WordTiming
 } from "@socialign/shared/types";
 import { assessPacing } from "@socialign/shared/pacing";
+import { tipExampleLabel, tipHeading, tipsModalTitle } from "@socialign/shared/feedback-issue-labels";
+import { mapUserTurnIndices } from "@socialign/shared/transcript-turns";
 import { MIN_RECORDING_MS, NO_SPEECH_TIMEOUT_MS, shouldEndTurnOnSilence } from "@socialign/shared/recording-end";
 import { scoreTier } from "@socialign/shared/score";
 import { authFetch } from "./auth/api";
 import { createLiveSpeechHint } from "./live-speech-hint";
 import { DifficultyChip, ScenarioArt } from "./scenario-ui";
+import { FeedbackIssueReportModal, FeedbackIssueTrigger } from "./FeedbackIssueControls";
 
 type FeedbackCategoryKey = keyof FeedbackReport["categories"];
 
@@ -637,6 +641,7 @@ export default function App() {
         {feedback ? (
           <FeedbackPanel
             aiRole={selectedScenario.aiRole}
+            conversationId={conversationIdRef.current ?? bestConversation?.id ?? null}
             feedback={feedback}
             history={history}
             onReset={resetSession}
@@ -646,6 +651,7 @@ export default function App() {
         ) : showingPreviousResults && previousFeedback ? (
           <FeedbackPanel
             aiRole={selectedScenario.aiRole}
+            conversationId={bestConversation?.id ?? null}
             feedback={previousFeedback}
             history={previousHistory}
             onReset={startSession}
@@ -814,6 +820,7 @@ function drawIdleWaveform(canvas: HTMLCanvasElement) {
 
 function FeedbackPanel({
   aiRole,
+  conversationId,
   feedback,
   history,
   onReset,
@@ -821,6 +828,7 @@ function FeedbackPanel({
   primaryActionLabel = "Practice again"
 }: {
   aiRole: string;
+  conversationId: string | null;
   feedback: FeedbackReport;
   history: ConversationMessage[];
   onReset: () => void;
@@ -831,9 +839,19 @@ function FeedbackPanel({
   const [showPacingModal, setShowPacingModal] = useState(false);
   const [showTranscriptModal, setShowTranscriptModal] = useState(false);
   const [activeCategoryTips, setActiveCategoryTips] = useState<FeedbackCategoryKey | null>(null);
+  const [activeIssueTarget, setActiveIssueTarget] = useState<FeedbackIssueTarget | null>(null);
+  const canReportIssues = Boolean(conversationId);
   const hasFillers = feedback.fillerOccurrences.length > 0;
   const pacing = assessPacing(feedback.pacingWpm ?? null);
   const categoryOrder: FeedbackCategoryKey[] = ["goal", "warmth", "fluency", "concision"];
+
+  function openIssueReport(target: FeedbackIssueTarget) {
+    if (!conversationId) {
+      return;
+    }
+
+    setActiveIssueTarget(target);
+  }
 
   return (
     <section className="feedback-panel" aria-label="Communication feedback">
@@ -850,6 +868,12 @@ function FeedbackPanel({
           const category = feedback.categories[name];
           return (
           <article className="score-card" key={name}>
+            <FeedbackIssueTrigger
+              disabled={!canReportIssues}
+              label={`Report an issue with ${labelForCategory(name)} feedback`}
+              placement="bottom-right"
+              onClick={() => openIssueReport({ type: "category", category: name })}
+            />
             <div className="score-card-header">
               <span>{labelForCategory(name)}</span>
               <strong>{formatScore(category.score)}</strong>
@@ -888,7 +912,15 @@ function FeedbackPanel({
 
       <div className="feedback-summary">
         <div className="feedback-summary-block">
-          <span>What went well</span>
+          <div className="category-tip-heading feedback-summary-heading">
+            <span>What went well</span>
+            <FeedbackIssueTrigger
+              disabled={!canReportIssues}
+              label="Report an issue with what went well feedback"
+              placement="inline"
+              onClick={() => openIssueReport({ type: "wentWell" })}
+            />
+          </div>
           <ul className="feedback-bullet-list feedback-bullet-list-positive">
             {feedback.wentWell.map((item) => (
               <li key={item}>{item}</li>
@@ -897,7 +929,15 @@ function FeedbackPanel({
         </div>
 
         <div className="feedback-summary-block">
-          <span>Could improve</span>
+          <div className="category-tip-heading feedback-summary-heading">
+            <span>Could improve</span>
+            <FeedbackIssueTrigger
+              disabled={!canReportIssues}
+              label="Report an issue with could improve feedback"
+              placement="inline"
+              onClick={() => openIssueReport({ type: "couldImprove" })}
+            />
+          </div>
           <ul className="feedback-bullet-list feedback-bullet-list-improve">
             {feedback.couldImprove.map((item) => (
               <li key={item}>{item}</li>
@@ -926,6 +966,7 @@ function FeedbackPanel({
 
       {activeCategoryTips ? (
         <CategoryTipsModal
+          canReportIssues={canReportIssues}
           categoryName={activeCategoryTips}
           tips={
             activeCategoryTips === "fluency"
@@ -933,11 +974,26 @@ function FeedbackPanel({
               : feedback.categories[activeCategoryTips].tips
           }
           onClose={() => setActiveCategoryTips(null)}
+          onReportIssue={openIssueReport}
         />
       ) : null}
 
       {showTranscriptModal ? (
-        <TranscriptModal aiRole={aiRole} history={history} onClose={() => setShowTranscriptModal(false)} />
+        <TranscriptModal
+          aiRole={aiRole}
+          canReportIssues={canReportIssues}
+          history={history}
+          onClose={() => setShowTranscriptModal(false)}
+          onReportIssue={openIssueReport}
+        />
+      ) : null}
+
+      {activeIssueTarget && conversationId ? (
+        <FeedbackIssueReportModal
+          conversationId={conversationId}
+          target={activeIssueTarget}
+          onClose={() => setActiveIssueTarget(null)}
+        />
       ) : null}
     </section>
   );
@@ -945,13 +1001,19 @@ function FeedbackPanel({
 
 function TranscriptModal({
   aiRole,
+  canReportIssues,
   history,
-  onClose
+  onClose,
+  onReportIssue
 }: {
   aiRole: string;
+  canReportIssues: boolean;
   history: ConversationMessage[];
   onClose: () => void;
+  onReportIssue: (target: FeedbackIssueTarget) => void;
 }) {
+  const userTurnIndices = mapUserTurnIndices(history);
+
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -975,7 +1037,15 @@ function TranscriptModal({
         <header className="modal-header">
           <div>
             <p className="eyebrow">Full transcript</p>
-            <h3 id="transcript-modal-title">Your conversation</h3>
+            <div className="category-tip-heading transcript-modal-heading">
+              <h3 id="transcript-modal-title">Your conversation</h3>
+              <FeedbackIssueTrigger
+                disabled={!canReportIssues}
+                label="Report an issue with the transcript"
+                placement="inline"
+                onClick={() => onReportIssue({ type: "transcript" })}
+              />
+            </div>
           </div>
           <button aria-label="Close transcript modal" className="modal-close" type="button" onClick={onClose}>
             Close
@@ -983,12 +1053,37 @@ function TranscriptModal({
         </header>
 
         <div className="transcript-window modal-transcript">
-          {history.map((message) => (
+          {history.map((message) => {
+            const isUser = message.speaker === "user";
+            const turnIndex = userTurnIndices.get(message.id);
+
+            return (
             <article className={`message ${message.speaker}`} key={message.id}>
-              <span className="message-speaker">{message.speaker === "user" ? "You" : aiRole}</span>
+              {isUser ? (
+                <div className="category-tip-heading transcript-message-heading">
+                  <span className="message-speaker">You</span>
+                  {turnIndex ? (
+                    <FeedbackIssueTrigger
+                      disabled={!canReportIssues}
+                      label={`Report an issue with your turn ${turnIndex} in the transcript`}
+                      placement="inline"
+                      onClick={() =>
+                        onReportIssue({
+                          type: "transcriptTurn",
+                          turnIndex,
+                          messageId: message.id
+                        })
+                      }
+                    />
+                  ) : null}
+                </div>
+              ) : (
+                <span className="message-speaker">{aiRole}</span>
+              )}
               <p>{message.text}</p>
             </article>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>
@@ -996,13 +1091,17 @@ function TranscriptModal({
 }
 
 function CategoryTipsModal({
+  canReportIssues,
   categoryName,
   tips,
-  onClose
+  onClose,
+  onReportIssue
 }: {
+  canReportIssues: boolean;
   categoryName: FeedbackCategoryKey;
   tips: FeedbackReport["categories"][FeedbackCategoryKey]["tips"];
   onClose: () => void;
+  onReportIssue: (target: FeedbackIssueTarget) => void;
 }) {
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -1027,13 +1126,7 @@ function CategoryTipsModal({
         <header className="modal-header">
           <div>
             <p className="eyebrow">{labelForCategory(categoryName)}</p>
-            <h3 id="category-tips-modal-title">
-              {categoryName === "goal"
-                ? "What you missed"
-                : categoryName === "warmth"
-                  ? "Warmth for this scenario"
-                  : "Ways to score higher"}
-            </h3>
+            <h3 id="category-tips-modal-title">{tipsModalTitle(categoryName)}</h3>
           </div>
           <button aria-label="Close category tips modal" className="modal-close" type="button" onClick={onClose}>
             Close
@@ -1049,35 +1142,19 @@ function CategoryTipsModal({
                   <p>{tip.insteadOf}</p>
                 </blockquote>
               ) : null}
-              {tip.suggestion ? (
-                <p className="category-tip-suggestion">
-                  {categoryName === "goal" && tip.title ? (
-                    <>
-                      <span className="category-tip-title">{tip.title}</span>
-                      <span className="category-tip-detail">{tip.suggestion}</span>
-                    </>
-                  ) : categoryName === "fluency" && tip.insteadOf ? (
-                    <>
-                      <span className="category-tip-label">Why it wasn&apos;t clear</span>
-                      {tip.suggestion}
-                    </>
-                  ) : categoryName === "goal" ? (
-                    tip.suggestion
-                  ) : categoryName === "warmth" ? (
-                    <>
-                      <span className="category-tip-label">What this scenario called for</span>
-                      {tip.suggestion}
-                    </>
-                  ) : (
-                    tip.suggestion
-                  )}
-                </p>
-              ) : null}
+              <div className="category-tip-heading">
+                <span>{tipHeading(tip, categoryName)}</span>
+                <FeedbackIssueTrigger
+                  disabled={!canReportIssues}
+                  label={`Report an issue with ${labelForCategory(categoryName)} tip ${index + 1}`}
+                  placement="inline"
+                  onClick={() => onReportIssue({ type: "tip", category: categoryName, tipIndex: index })}
+                />
+              </div>
+              {tip.suggestion ? <p className="category-tip-suggestion">{tip.suggestion}</p> : null}
               {tip.example ? (
                 <blockquote className="category-tip-quote category-tip-quote-better">
-                  <span>
-                    {categoryName === "goal" ? "Try adding" : categoryName === "warmth" ? "Try sounding like" : "Try saying"}
-                  </span>
+                  <span>{tipExampleLabel(categoryName)}</span>
                   <p>{tip.example}</p>
                 </blockquote>
               ) : null}

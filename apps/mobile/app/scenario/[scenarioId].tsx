@@ -644,9 +644,9 @@ export default function ScenarioScreen() {
         </View>
         <FeedbackView
           aiRole={scenario.aiRole}
+          conversationId={conversationIdRef.current ?? bestConversation?.id ?? null}
           feedback={selectedFeedback}
           history={selectedHistory}
-          onPickScenario={() => router.replace("/")}
           onPracticeAgain={prepareForPractice}
         />
       </SafeAreaView>
