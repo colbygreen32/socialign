@@ -25,6 +25,7 @@ import {
   isGenericWarmthNote,
   isVagueWarmthSuggestion
 } from "@socialign/shared/warmth";
+import { sanitizeFeedbackBulletList, sanitizeFeedbackPerspectiveText } from "@socialign/shared/feedback-perspective";
 import { isMisalignedWarmthTip, repairFluencyTip } from "@socialign/shared/tip-alignment";
 import {
   countFillerTerms,
@@ -119,6 +120,7 @@ export function buildFeedbackPrompt(scenario: Scenario, history: ConversationMes
         "fillerWords = coaching notes and tips for detected filler/disfluency; these are merged into concision for the user-facing score. " +
         "wentWell must contain 2-3 short, specific bullet points about what the user did well in the transcript. " +
         "couldImprove must contain 2-3 short, specific bullet points about what the user could improve next time. " +
+        "Write all feedback from the user's perspective using you/your. The transcript labels speakers as User and AI. Never credit the User for asking about the other person's company unless a User line clearly asks what company, role, or work the AI does. Never refer to the User by the name they introduce for themselves when describing the other person's actions — names the User says after 'I'm …' belong to the User, not the AI. Refer to the other person as they/them or by role. " +
         "Scores must be on a 0.0-10.0 scale and use one decimal place, for example 7.4 or 9.1."
     }
   ];
@@ -550,8 +552,8 @@ export function parseFeedbackJson(raw: string, history: ConversationMessage[], s
         categories,
         pacingWpm,
         pacingRating,
-        wentWell: normalizeBulletList(parsed.wentWell, 3),
-        couldImprove: normalizeBulletList(parsed.couldImprove, 3),
+        wentWell: sanitizeFeedbackBulletList(normalizeBulletList(parsed.wentWell, 3), scenario, history),
+        couldImprove: sanitizeFeedbackBulletList(normalizeBulletList(parsed.couldImprove, 3), scenario, history),
         detectedFillers: mergeFillers(
           deterministicFillers,
           Array.isArray(parsed.detectedFillers) ? parsed.detectedFillers : []
@@ -698,6 +700,7 @@ function normalizeGoalCategory(
   if (score < 10 && isGenericGoalNote(note)) {
     note = buildGoalNoteFromMissed(missed);
   }
+  note = sanitizeFeedbackPerspectiveText(note, scenario, history);
 
   return {
     score,
@@ -733,6 +736,7 @@ function normalizeWarmthCategory(
   if (score < 10 && isGenericWarmthNote(note)) {
     note = buildWarmthNote(scenario, history);
   }
+  note = sanitizeFeedbackPerspectiveText(note, scenario, history);
 
   return {
     score,
@@ -789,7 +793,11 @@ function normalizeFluencyTips(tips: unknown, history: ConversationMessage[]) {
       return repairFluencyTip(
         {
           ...tip,
-          example
+          example,
+          suggestion:
+            tip.insteadOf && /filler words/i.test(tip.suggestion) && !/["“]/.test(tip.suggestion)
+              ? explainUnclearPhrase(tip.insteadOf)
+              : tip.suggestion
         },
         history
       );

@@ -33,6 +33,12 @@ describe("context-aware filler detection", () => {
   it("still flags hedge uses of kind of and sort of", () => {
     expect(countFillerTerms("I kind of think we should start with the basics.")).toEqual(["kind of"]);
     expect(countFillerTerms("It is sort of like a tasting menu.")).toEqual(["sort of"]);
+    expect(countFillerTerms("He kind of brought it all together.")).toEqual(["kind of"]);
+  });
+
+  it("flags trailing discourse yeah but not opening yeah", () => {
+    expect(countFillerTerms("Yeah, no problem. Please join.")).toEqual([]);
+    expect(countFillerTerms("I'm trying to get better at leadership. But yeah.")).toEqual(["yeah"]);
   });
 
   it("omits verb-like from filler occurrence highlights", () => {

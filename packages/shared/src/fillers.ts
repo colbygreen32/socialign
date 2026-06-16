@@ -110,7 +110,7 @@ export function isKindOfFillerUsage(text: string, start: number) {
     return false;
   }
 
-  if (["was", "were", "is", "am", "are", "it's", "that's", "i", "we"].includes(prevWord)) {
+  if (["was", "were", "is", "am", "are", "it's", "that's", "i", "we", "he", "she", "they"].includes(prevWord)) {
     return true;
   }
 
@@ -146,7 +146,36 @@ export function isContextualFiller(term: string, text: string, start: number, ma
     return isSortOfFillerUsage(text, start);
   }
 
+  if (normalized === "yeah") {
+    return isTrailingYeahFiller(text, start);
+  }
+
   return true;
+}
+
+export function isTrailingYeahFiller(text: string, start: number) {
+  const trimmed = text.trim();
+  const afterMatch = text.slice(start).match(/^\s*yeah\b/i);
+  if (!afterMatch) {
+    return false;
+  }
+
+  const before = text.slice(0, start).trimEnd();
+  const after = text.slice(start + afterMatch[0].length).trim();
+
+  if (after.length > 0 && !/^[.!?…]+$/.test(after)) {
+    return false;
+  }
+
+  if (/^yeah\b/i.test(trimmed) && start <= 2) {
+    return false;
+  }
+
+  if (/\bbut\s*$/i.test(before) || /[,.]\s*$/.test(before)) {
+    return true;
+  }
+
+  return /\syeah\b[.!?…]*$/i.test(text);
 }
 
 export function countFillerTerms(text: string) {
@@ -159,6 +188,13 @@ export function countFillerTerms(text: string) {
 
     if (isContextualFiller(filler, text, start, filler)) {
       matches.push(normalizeFillerTerm(filler));
+    }
+  }
+
+  for (const match of text.matchAll(/\byeah\b/gi)) {
+    const start = match.index ?? 0;
+    if (isTrailingYeahFiller(text, start)) {
+      matches.push("yeah");
     }
   }
 
@@ -200,6 +236,35 @@ export function extractFillerOccurrencesFromText(text: string, contextChars = 50
 
     occurrences.push({
       term: normalizeFillerTerm(filler),
+      before,
+      filler,
+      after
+    });
+  }
+
+  for (const match of text.matchAll(/\byeah\b/gi)) {
+    const start = match.index ?? 0;
+    if (!isTrailingYeahFiller(text, start)) {
+      continue;
+    }
+
+    const filler = match[0];
+    const end = start + filler.length;
+    const beforeStart = Math.max(0, start - contextChars);
+    const afterEnd = Math.min(text.length, end + contextChars);
+
+    let before = text.slice(beforeStart, start);
+    let after = text.slice(end, afterEnd);
+
+    if (beforeStart > 0) {
+      before = `…${before.trimStart()}`;
+    }
+    if (afterEnd < text.length) {
+      after = `${after.trimEnd()}…`;
+    }
+
+    occurrences.push({
+      term: "yeah",
       before,
       filler,
       after

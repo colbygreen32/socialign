@@ -1,3 +1,5 @@
+import { countFillerTerms } from "./fillers";
+
 const DISCOURSE_OPENER_PREFIX = /^(yeah|yep|yes|ok|okay|well|so|right|sure|alright|hey|hi)\b[,.!\s]*/i;
 const DISCOURSE_ONLY = /^(yeah|yep|yes|ok|okay|well|so|right|sure|alright|hey|hi)[.!?]*$/i;
 
@@ -60,6 +62,7 @@ function cleanFillers(quote: string) {
     .replace(/\b(you know|sort of|kind of)\b/gi, "")
     .replace(/\s+/g, " ")
     .replace(/\s+([,.!?])/g, "$1")
+    .replace(/^[\s,.;:-]+/, "")
     .trim();
 }
 
@@ -136,10 +139,11 @@ export function normalizeFluencyExample(example: string) {
 
 export function explainUnclearPhrase(quote: string) {
   const words = quote.split(/\s+/).length;
-  const hasFillers = /\b(um+|uh+|erm|ah+|hm+|m+h+m+|you know|sort of|kind of)\b/i.test(quote);
+  const fillers = [...new Set(countFillerTerms(quote))];
 
-  if (hasFillers) {
-    return "Filler words interrupt the sentence and bury the main point, so the listener has to replay the phrase to catch what you meant.";
+  if (fillers.length > 0) {
+    const fillerLabel = fillers.length === 1 ? `"${fillers[0]}"` : fillers.map((term) => `"${term}"`).join(" and ");
+    return `${fillerLabel} ${fillers.length === 1 ? "is a filler phrase that" : "are filler phrases that"} interrupt the sentence and bury the main point, so the listener has to replay the phrase to catch what you meant.`;
   }
 
   if (words > 28) {

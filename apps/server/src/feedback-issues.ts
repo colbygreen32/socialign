@@ -14,6 +14,30 @@ export async function insertFeedbackIssue(issue: FeedbackIssue): Promise<Feedbac
   return issue;
 }
 
+export async function markFeedbackIssuesAddressed(ids: string[]) {
+  if (ids.length === 0) {
+    return 0;
+  }
+
+  const db = await getDb();
+  const result = await db.collection<FeedbackIssue>(collectionName).updateMany(
+    { id: { $in: ids }, addressed: false },
+    { $set: { addressed: true, addressedAt: new Date().toISOString() } }
+  );
+
+  return result.modifiedCount;
+}
+
+export async function markAllUnaddressedFeedbackIssuesAddressed() {
+  const db = await getDb();
+  const result = await db.collection<FeedbackIssue>(collectionName).updateMany(
+    { addressed: false },
+    { $set: { addressed: true, addressedAt: new Date().toISOString() } }
+  );
+
+  return result.modifiedCount;
+}
+
 export function parseFeedbackIssueTarget(value: unknown): FeedbackIssueTarget {
   if (!value || typeof value !== "object") {
     throw new Error("Target must be an object.");
