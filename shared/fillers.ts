@@ -103,11 +103,47 @@ export function isLikeFillerUsage(text: string, start: number) {
   return false;
 }
 
+export function isKindOfFillerUsage(text: string, start: number) {
+  const { prevWord } = getWordContext(text, start, 7);
+
+  if (["what", "any", "some", "this", "that", "the", "a", "an"].includes(prevWord)) {
+    return false;
+  }
+
+  if (["was", "were", "is", "am", "are", "it's", "that's", "i", "we"].includes(prevWord)) {
+    return true;
+  }
+
+  return false;
+}
+
+export function isSortOfFillerUsage(text: string, start: number) {
+  const { prevWord } = getWordContext(text, start, 7);
+
+  if (["what", "any", "some", "this", "that", "the", "a", "an"].includes(prevWord)) {
+    return false;
+  }
+
+  if (["was", "were", "is", "am", "are", "it's", "that's", "i", "we"].includes(prevWord)) {
+    return true;
+  }
+
+  return false;
+}
+
 export function isContextualFiller(term: string, text: string, start: number, matchedText: string) {
   const normalized = normalizeFillerTerm(term || matchedText);
 
   if (normalized === "like") {
     return isLikeFillerUsage(text, start);
+  }
+
+  if (normalized === "kind of") {
+    return isKindOfFillerUsage(text, start);
+  }
+
+  if (normalized === "sort of") {
+    return isSortOfFillerUsage(text, start);
   }
 
   return true;

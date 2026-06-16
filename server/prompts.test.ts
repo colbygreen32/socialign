@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fillerDeductionFromCount, concisionWithFillerDeduction } from "../shared/concision";
 import { buildRolePlayPrompt, countFillerTerms, detectFillers, extractFillerOccurrences, fallbackFeedback, parseFeedbackJson } from "./prompts";
 import { coffeeShopScenario, coworkerScenario, uberScenario } from "./test-fixtures";
-import type { ConversationMessage } from "../shared/types";
+import type { ConversationMessage, Scenario } from "../shared/types";
 
 const scenario = coffeeShopScenario;
 
@@ -31,6 +31,15 @@ describe("prompt helpers", () => {
       "hm",
       "like"
     ]);
+  });
+
+  it("does not count what kind of as a filler", () => {
+    expect(
+      countFillerTerms(
+        "Yeah, what will we be cooking today? And what kind of stuff do you, is it a variety of things that you…"
+      )
+    ).toEqual([]);
+    expect(countFillerTerms("What sort of dishes will we make today?")).toEqual([]);
   });
 
   it("does not count like when used as a verb", () => {
@@ -445,6 +454,72 @@ describe("prompt helpers", () => {
     expect(feedback.categories.goal.tips[0]?.title).toBe("State the specific favor you need");
     expect(feedback.categories.goal.tips[0]?.suggestion).toContain("too vague");
     expect(feedback.categories.goal.tips[0]?.suggestion).not.toContain("You did not fully cover");
+  });
+
+  it("rejects goal tips that require a turn after the user's final message", () => {
+    const workshopScenario: Scenario = {
+      id: "ask-about-a-community-cooking-workshop-u08oc2",
+      title: "Ask About a Community Cooking Workshop",
+      voiceId: "voice",
+      ttsModelId: "model",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      difficulty: "easy",
+      userRole: "New attendee",
+      aiRole: "Kitchen instructor",
+      setting: "Community center kitchen before a weekend cooking workshop.",
+      goal: "Greet the instructor politely, introduce yourself clearly, ask one practical class question, listen to the instructions given, and confirm the next step before starting.",
+      openingLine: "Hi there—welcome in!"
+    };
+
+    const history: ConversationMessage[] = [
+      { id: "1", speaker: "ai", text: "Hi there—welcome in!" },
+      { id: "2", speaker: "user", text: "Hi, I'm Alex. This is my first class here." },
+      { id: "3", speaker: "ai", text: "Great to meet you, Alex. Grab an apron from the shelf." },
+      {
+        id: "4",
+        speaker: "user",
+        text: "That sounds great, thank you for the information. I'm ready to get started. Where should I go and when are we starting?"
+      },
+      {
+        id: "5",
+        speaker: "ai",
+        text: "Head to the prep table with the green cutting boards. We'll start in about five minutes."
+      }
+    ];
+
+    const feedback = parseFeedbackJson(
+      JSON.stringify({
+        overallScore: 7.8,
+        categories: {
+          goal: {
+            score: 7.2,
+            note: "You asked where to go, but did not confirm the next step.",
+            tips: [
+              {
+                title: "Confirm the first step",
+                suggestion:
+                  "You did ask where to go, but after the instructor answered, you could have confirmed the exact next action so you were fully aligned before starting.",
+                insteadOf:
+                  "That sounds great, thank you for the information. I'm ready to get started. Where should I go and when are we starting?",
+                example:
+                  "Got it—I’ll head to the prep table with the green cutting boards and wait for the first instruction."
+              }
+            ]
+          },
+          warmth: { score: 8.0, note: "Fine.", tips: [] },
+          fluency: { score: 8.0, note: "Clear.", tips: [] },
+          concision: { score: 8.0, note: "Brief.", tips: [] },
+          fillerWords: { score: 9.0, note: "Clean.", tips: [] }
+        },
+        detectedFillers: [],
+        wentWell: ["Polite opener."],
+        couldImprove: ["Confirm next step."]
+      }),
+      history,
+      workshopScenario
+    );
+
+    expect(feedback.categories.goal.tips.some((tip) => /confirm the first step/i.test(tip.title ?? ""))).toBe(false);
   });
 
   it("rejects misaligned warmth tips about stacked softeners", () => {

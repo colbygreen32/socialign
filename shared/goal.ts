@@ -100,6 +100,89 @@ export function outcomeTitle(outcome: string) {
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
+export function lastUserMessage(history: ConversationMessage[]) {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const message = history[index];
+    if (message.speaker === "user") {
+      return message;
+    }
+  }
+
+  return undefined;
+}
+
+export function sessionEndedAfterAiReplyToLastUser(history: ConversationMessage[]) {
+  if (history.length < 2) {
+    return false;
+  }
+
+  const lastMessage = history[history.length - 1];
+  if (lastMessage.speaker !== "ai") {
+    return false;
+  }
+
+  return history.some((message) => message.speaker === "user");
+}
+
+export function lastUserTurnSeeksSetupOrTiming(text: string) {
+  const lower = text.toLowerCase();
+
+  return (
+    /\b(where should|where do i|where to go|when are we|when do we|when should|what time|ready to get started|first instruction|wait for)\b/.test(
+      lower
+    ) || (text.includes("?") && /\b(where|when|what time|how do i start)\b/.test(lower))
+  );
+}
+
+export function isReactiveConfirmationOutcome(outcome: string) {
+  return /\b(confirm|agree on|aligned before|before starting|next step before)\b/i.test(outcome);
+}
+
+export function shouldExcuseMissedOutcomeOnFinalTurn(outcome: string, history: ConversationMessage[]) {
+  if (!sessionEndedAfterAiReplyToLastUser(history)) {
+    return false;
+  }
+
+  const lastUser = lastUserMessage(history);
+  if (!lastUser || !isReactiveConfirmationOutcome(outcome)) {
+    return false;
+  }
+
+  return lastUserTurnSeeksSetupOrTiming(lastUser.text);
+}
+
+export function isUnfairFinalTurnGoalTip(tip: CategoryTip, history: ConversationMessage[]) {
+  if (!sessionEndedAfterAiReplyToLastUser(history)) {
+    return false;
+  }
+
+  const lastUser = lastUserMessage(history);
+  if (!lastUser) {
+    return false;
+  }
+
+  const suggestion = (tip.suggestion ?? "").toLowerCase();
+  const title = (tip.title ?? "").toLowerCase();
+  const expectsPostAnswerAction =
+    /after .{0,40} answered/i.test(suggestion) ||
+    /after (the |they |your )?(instructor|coworker|barista|librarian|driver|clerk|tailor|pharmacist|vendor)/i.test(
+      suggestion
+    ) ||
+    /you could have confirmed/i.test(suggestion) ||
+    /before starting.{0,40}confirm/i.test(suggestion) ||
+    (/confirm/i.test(title) && /after|answered|before starting|fully aligned/i.test(suggestion));
+
+  if (!expectsPostAnswerAction) {
+    return false;
+  }
+
+  const quotedLastTurn =
+    Boolean(tip.insteadOf) &&
+    lastUser.text.toLowerCase().includes(tip.insteadOf.trim().toLowerCase().slice(0, 24));
+
+  return lastUserTurnSeeksSetupOrTiming(lastUser.text) || quotedLastTurn;
+}
+
 export function inferMissedGoalOutcomes(scenario: Scenario, history: ConversationMessage[]) {
   const userText = history
     .filter((message) => message.speaker === "user")
@@ -119,7 +202,9 @@ export function inferMissedGoalOutcomes(scenario: Scenario, history: Conversatio
     (outcome) => !outcomeLikelyAddressed(outcome, userText, combined)
   );
 
-  return missed.slice(0, MAX_GOAL_TIPS);
+  return missed
+    .filter((outcome) => !shouldExcuseMissedOutcomeOnFinalTurn(outcome, history))
+    .slice(0, MAX_GOAL_TIPS);
 }
 
 function outcomeLikelyAddressed(outcome: string, userText: string, combinedText: string) {
@@ -186,6 +271,12 @@ function outcomeLikelyAddressed(outcome: string, userText: string, combinedText:
       return /\b(price|prices|estimate|cost|how much|\$\d|dollar)\b/.test(combinedText);
     }
     return /\b(confirm|name|reservation|id|insurance|birth|information|details|need from me)\b/.test(combinedText);
+  }
+
+  if (/confirm.*before starting|confirm the next step|next step before starting/i.test(lower)) {
+    return /\b(where should|where do i|when are we|when do we|ready to get started|wait for|first instruction|got it|sounds good|i'll head|i will head)\b/.test(
+      userText
+    );
   }
 
   if (/order|request|explain what|explain the/i.test(lower)) {

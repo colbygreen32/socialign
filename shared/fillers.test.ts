@@ -20,7 +20,20 @@ describe("context-aware filler detection", () => {
     expect(isLikeFillerUsage("What is it like working here?", "What is it like".length)).toBe(false);
   });
 
-  it("omits verb-like from filler occurrence highlights", () => {
+  it("does not flag what kind of or what sort of questions", () => {
+    expect(countFillerTerms("And what kind of stuff do you teach in this class?")).toEqual([]);
+    expect(countFillerTerms("What sort of dishes will we make today?")).toEqual([]);
+    expect(
+      countFillerTerms(
+        "Yeah, what will we be cooking today? And what kind of stuff do you, is it a variety of things that you…"
+      )
+    ).toEqual([]);
+  });
+
+  it("still flags hedge uses of kind of and sort of", () => {
+    expect(countFillerTerms("I kind of think we should start with the basics.")).toEqual(["kind of"]);
+    expect(countFillerTerms("It is sort of like a tasting menu.")).toEqual(["sort of", "like"]);
+  });
     expect(
       extractFillerOccurrencesFromText(
         "How long have you been working here and do you like working here?"

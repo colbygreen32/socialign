@@ -12,6 +12,7 @@ import {
   buildGoalTipsFromMissed,
   inferMissedGoalOutcomes,
   isGenericGoalNote,
+  isUnfairFinalTurnGoalTip,
   isVagueGoalSuggestion,
   shouldRebuildGoalTips,
   enrichGoalTipTitles,
@@ -105,6 +106,7 @@ export function buildFeedbackPrompt(scenario: Scenario, history: ConversationMes
         "goal = how substantially the user accomplished the scenario goal as a whole; judge the outcome, not whether they followed one exact script or checklist. Different paths can succeed if the goal was meaningfully achieved. " +
         "When goal scores below 10.0, the goal note MUST explain which part of the scenario goal outcome was missing, skipped, or only handled superficially — never write generic notes like 'some parts were left unfinished' or 'too surface-level' without saying exactly what outcome was missing. " +
         "Include at most 2 goal tips when goal is below 10.0. Each tip should describe one missing goal outcome in plain language tied to the transcript — not a hidden procedure or checklist step. Each goal tip must have title (short label for the missing outcome), suggestion (1-2 sentences explaining what part of the goal was not accomplished and why, referencing the transcript), and example (a specific line the user could have said to move toward that outcome in this scenario's setting). Use insteadOf only when the user partially attempted that outcome. Do not include general politeness, gratitude, warmth advice, or bonus behaviors unless the scenario goal explicitly requires them. " +
+        "Never penalize the user for not responding after their final turn: if the transcript ends with the other person answering the user's last question, do not write goal tips that ask the user to confirm, agree, or react after that answer. If the user's last turn already asked where to go, when to start, or for the next step, treat that as initiating the closing outcome rather than a miss. " +
         "warmth = context-appropriate warmth and connection for this scenario, not maximum friendliness in every case. " +
         "When warmth scores below 10.0, the warmth note MUST explain what tone this specific scenario called for based on the roles, setting, and goal, and what warmth element was missing from the user's delivery — never write generic notes like 'tone could better match what this scenario called for' without naming the expected tone and the gap. " +
         "Include 1-3 warmth tips when warmth is below 10.0. Each warmth tip should state what tone the scenario called for, what was missing, and example (a line that would better match that tone in this setting). " +
@@ -676,7 +678,7 @@ function normalizeGoalCategory(
 ) {
   const score = normalizeScore(category.score);
   const missed = inferMissedGoalOutcomes(scenario, history);
-  const parsedTips = score >= 10 ? [] : normalizeGoalTips(category.tips, scenario);
+  const parsedTips = score >= 10 ? [] : normalizeGoalTips(category.tips, scenario, history);
   let tips: CategoryTip[] = [];
   if (score < 10) {
     if (parsedTips.length > 0) {
@@ -704,10 +706,11 @@ function normalizeGoalCategory(
   };
 }
 
-function normalizeGoalTips(tips: unknown, scenario: Scenario) {
+function normalizeGoalTips(tips: unknown, scenario: Scenario, history: ConversationMessage[]) {
   return normalizeCategoryTips(tips)
     .filter((tip) => Boolean(tip.suggestion) && Boolean(tip.example))
     .filter((tip) => !isWarmthCriterion(tip.title ?? tip.suggestion))
+    .filter((tip) => !isUnfairFinalTurnGoalTip(tip, history))
     .filter((tip) => Boolean(tip.title) || Boolean(tip.insteadOf) || !isVagueGoalSuggestion(tip.suggestion, scenario))
     .slice(0, 2);
 }

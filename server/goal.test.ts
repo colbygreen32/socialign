@@ -4,6 +4,7 @@ import {
   buildGoalTipsFromMissed,
   explainMissedOutcome,
   inferMissedGoalOutcomes,
+  isUnfairFinalTurnGoalTip,
   isWarmthCriterion,
   shouldRebuildGoalTips
 } from "../shared/goal";
@@ -206,5 +207,54 @@ describe("goal tip structure", () => {
 
     const tips = buildGoalTipsFromMissed(missed, tailorScenario, history);
     expect(tips[0]?.example).toMatch(/pin the fit/i);
+  });
+
+  it("does not penalize confirmation outcomes when the last user turn asked where and when to start", () => {
+    const workshopScenario: Scenario = {
+      id: "ask-about-a-community-cooking-workshop-u08oc2",
+      title: "Ask About a Community Cooking Workshop",
+      voiceId: "voice",
+      ttsModelId: "model",
+      createdAt: testCreatedAt,
+      difficulty: "easy",
+      userRole: "New attendee",
+      aiRole: "Kitchen instructor",
+      setting: "Community center kitchen before a weekend cooking workshop.",
+      goal: "Greet the instructor politely, introduce yourself clearly, ask one practical class question, listen to the instructions given, and confirm the next step before starting.",
+      openingLine: "Hi there—welcome in!"
+    };
+
+    const history = [
+      { id: "1", speaker: "ai" as const, text: "Hi there—welcome in!" },
+      { id: "2", speaker: "user" as const, text: "Hi, I'm Alex. This is my first class here." },
+      { id: "3", speaker: "ai" as const, text: "Great to meet you, Alex. Grab an apron from the shelf." },
+      {
+        id: "4",
+        speaker: "user" as const,
+        text: "That sounds great, thank you for the information. I'm ready to get started. Where should I go and when are we starting?"
+      },
+      {
+        id: "5",
+        speaker: "ai" as const,
+        text: "Head to the prep table with the green cutting boards. We'll start in about five minutes."
+      }
+    ];
+
+    const missed = inferMissedGoalOutcomes(workshopScenario, history);
+    expect(missed.some((outcome) => /confirm the next step/i.test(outcome))).toBe(false);
+
+    expect(
+      isUnfairFinalTurnGoalTip(
+        {
+          title: "Confirm the first step",
+          suggestion:
+            "You did ask where to go, but after the instructor answered, you could have confirmed the exact next action so you were fully aligned before starting.",
+          insteadOf:
+            "That sounds great, thank you for the information. I'm ready to get started. Where should I go and when are we starting?",
+          example: "Got it—I’ll head to the prep table with the green cutting boards and wait for the first instruction."
+        },
+        history
+      )
+    ).toBe(true);
   });
 });
