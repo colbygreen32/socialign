@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text } from "react-native";
 import { router } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { configureAmplify } from "@/auth/amplify";
 import { getAuthSession } from "@/auth/api";
 import { useAuth } from "@/auth/AuthProvider";
@@ -27,17 +28,17 @@ export default function AuthCallbackScreen() {
 
   if (error) {
     return (
-      <View style={styles.shell}>
+      <SafeAreaView edges={["top"]} style={styles.shell}>
         <Text style={styles.error}>{error}</Text>
-      </View>
+      </SafeAreaView>
     );
   }
 
   return (
-    <View style={styles.shell}>
+    <SafeAreaView edges={["top"]} style={styles.shell}>
       <ActivityIndicator color="#17201c" />
       <Text style={styles.text}>Finishing sign in</Text>
-    </View>
+    </SafeAreaView>
   );
 }
 

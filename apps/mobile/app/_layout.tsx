@@ -1,9 +1,22 @@
 import "react-native-gesture-handler";
 import "react-native-get-random-values";
 import "@aws-amplify/react-native";
+
+if (typeof globalThis.crypto?.getRandomValues === "function" && typeof globalThis.crypto.randomUUID !== "function") {
+  globalThis.crypto.randomUUID = () => {
+    const bytes = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  };
+}
+
 import { requireOptionalNativeModule } from "expo";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AuthProvider } from "@/auth/AuthProvider";
 
 if (__DEV__) {
@@ -14,9 +27,11 @@ if (__DEV__) {
 
 export default function RootLayout() {
   return (
-    <AuthProvider>
-      <StatusBar style="light" />
-      <Stack screenOptions={{ headerShown: false }} />
-    </AuthProvider>
+    <SafeAreaProvider>
+      <AuthProvider>
+        <StatusBar style="light" />
+        <Stack screenOptions={{ contentStyle: { flex: 1 }, headerShown: false }} />
+      </AuthProvider>
+    </SafeAreaProvider>
   );
 }

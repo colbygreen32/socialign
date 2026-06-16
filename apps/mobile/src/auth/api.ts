@@ -1,4 +1,6 @@
 import { fetchAuthSession } from "aws-amplify/auth";
+import * as FileSystem from "expo-file-system/legacy";
+import type { TurnResponse } from "@socialign/shared/types";
 import { API_BASE_URL } from "@/lib/config";
 
 const DEFAULT_TIMEOUT_MS = 12_000;
@@ -74,4 +76,38 @@ export async function readApiError(response: Response) {
   } catch {
     return "The server returned an error.";
   }
+}
+
+function readUploadError(body: string) {
+  try {
+    const data = JSON.parse(body) as { error?: string };
+    return data.error ?? "The server returned an error.";
+  } catch {
+    return "The server returned an error.";
+  }
+}
+
+export async function uploadTurnRecording(uri: string, fields: Record<string, string>) {
+  const session = await getAuthSession();
+  const token = session.tokens?.idToken?.toString();
+
+  if (!token) {
+    throw new Error("Not authenticated.");
+  }
+
+  const result = await FileSystem.uploadAsync(`${API_BASE_URL}/api/turn`, uri, {
+    uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+    fieldName: "audio",
+    mimeType: "audio/mp4",
+    parameters: fields,
+    headers: {
+      Authorization: `Bearer ${token}`
+    }
+  });
+
+  if (result.status < 200 || result.status >= 300) {
+    throw new Error(readUploadError(result.body));
+  }
+
+  return JSON.parse(result.body) as TurnResponse;
 }

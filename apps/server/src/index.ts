@@ -345,9 +345,14 @@ function parseSpeechActiveMs(value: unknown) {
 }
 
 async function transcribeAudio(file: Express.Multer.File) {
+  if (!file.buffer?.length) {
+    throw new Error("Audio file was empty.");
+  }
+
+  const { filename, mimeType } = audioUploadDetails(file);
   const formData = new FormData();
-  const blob = new Blob([new Uint8Array(file.buffer)], { type: file.mimetype || "audio/webm" });
-  formData.append("file", blob, file.originalname || "turn.webm");
+  const blob = new Blob([new Uint8Array(file.buffer)], { type: mimeType });
+  formData.append("file", blob, filename);
   formData.append("model", process.env.OPENAI_TRANSCRIBE_MODEL ?? "gpt-4o-transcribe");
   formData.append(
     "prompt",
@@ -372,6 +377,25 @@ async function transcribeAudio(file: Express.Multer.File) {
   }
 
   return data.text.trim();
+}
+
+function audioUploadDetails(file: Express.Multer.File) {
+  const originalName = file.originalname?.trim() || "turn.m4a";
+  const extension = path.extname(originalName).toLowerCase() || ".m4a";
+  const mimeByExtension: Record<string, string> = {
+    ".m4a": "audio/mp4",
+    ".mp4": "audio/mp4",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".webm": "audio/webm",
+    ".caf": "audio/x-caf"
+  };
+  const mimeType =
+    mimeByExtension[extension] ??
+    (file.mimetype && file.mimetype !== "application/octet-stream" ? file.mimetype : "audio/mp4");
+  const filename = originalName.includes(".") ? originalName : `turn${extension}`;
+
+  return { filename, mimeType };
 }
 
 async function generateRolePlayResponse(

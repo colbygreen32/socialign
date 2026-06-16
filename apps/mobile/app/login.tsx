@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Redirect, router } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { autoSignIn, confirmResetPassword, resetPassword, signIn, signInWithRedirect, signUp } from "aws-amplify/auth";
 import { configureAmplify } from "@/auth/amplify";
 import { useAuth } from "@/auth/AuthProvider";
@@ -24,10 +25,10 @@ export default function LoginScreen() {
 
   if (loading) {
     return (
-      <View style={styles.loadingShell}>
+      <SafeAreaView edges={["top"]} style={styles.loadingShell}>
         <ActivityIndicator color="#17201c" size="large" />
         <Text style={styles.loadingText}>Checking your session</Text>
-      </View>
+      </SafeAreaView>
     );
   }
 
@@ -137,8 +138,9 @@ export default function LoginScreen() {
   }
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.shell}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <SafeAreaView edges={["top"]} style={styles.safeArea}>
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.shell}>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <BrandHeader title={mode === "sign-up" ? "Create your account" : "Sign in to practice"} subtitle="Use email, Google, or Apple." />
 
         {!configured ? <Text style={styles.error}>Missing mobile Cognito environment variables.</Text> : null}
@@ -202,7 +204,8 @@ export default function LoginScreen() {
           )}
         </View>
       </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
@@ -218,6 +221,10 @@ const styles = StyleSheet.create({
     color: "#17201c",
     fontSize: 16,
     fontWeight: "800"
+  },
+  safeArea: {
+    backgroundColor: "#f6faf7",
+    flex: 1
   },
   shell: {
     backgroundColor: "#f6faf7",

@@ -2,7 +2,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { useState } from "react";
 import type { ConversationMessage, FeedbackReport, ScoreCategory } from "@socialign/shared/types";
 import { assessPacing } from "@socialign/shared/pacing";
-import { PrimaryButton } from "@/components/ui";
+import { PrimaryButton, ScoreBar } from "@/components/ui";
 
 type CategoryKey = "goal" | "warmth" | "fluency" | "concision" | "fillerWords";
 
@@ -31,13 +31,17 @@ export function FeedbackView({
 
   return (
     <ScrollView contentContainerStyle={styles.content}>
-      <View style={styles.scoreSummary}>
-        <Text style={styles.scoreLabel}>Overall score</Text>
-        <Text style={styles.scoreValue}>{feedback.overallScore.toFixed(1)}</Text>
-      </View>
-
       {categories.map((key) => (
-        <CategoryCard category={feedback.categories[key]} key={key} label={labelForCategory(key)} onTips={() => openTips(key)} />
+        <CategoryCard
+          category={feedback.categories[key]}
+          fillers={key === "concision" ? feedback.fillerOccurrences.length : 0}
+          key={key}
+          label={labelForCategory(key)}
+          pacingLabel={key === "fluency" ? pacing.chipLabel : undefined}
+          onFillers={key === "concision" && feedback.fillerOccurrences.length ? () => setModal("fillers") : undefined}
+          onPacing={key === "fluency" ? () => setModal("pacing") : undefined}
+          onTips={() => openTips(key)}
+        />
       ))}
 
       <View style={styles.panel}>
@@ -56,10 +60,6 @@ export function FeedbackView({
 
       <View style={styles.actions}>
         <PrimaryButton variant="secondary" onPress={() => setModal("transcript")}>Transcript</PrimaryButton>
-        <PrimaryButton variant="secondary" onPress={() => setModal("pacing")}>{pacing.chipLabel}</PrimaryButton>
-        {feedback.fillerOccurrences.length ? (
-          <PrimaryButton variant="secondary" onPress={() => setModal("fillers")}>Fillers</PrimaryButton>
-        ) : null}
         <PrimaryButton variant="secondary" onPress={onPickScenario}>Pick scenario</PrimaryButton>
         <PrimaryButton onPress={onPracticeAgain}>Practice again</PrimaryButton>
       </View>
@@ -119,16 +119,46 @@ export function FeedbackView({
   );
 }
 
-function CategoryCard({ label, category, onTips }: { label: string; category: ScoreCategory; onTips: () => void }) {
+function CategoryCard({
+  label,
+  category,
+  onTips,
+  onPacing,
+  pacingLabel,
+  onFillers,
+  fillers
+}: {
+  label: string;
+  category: ScoreCategory;
+  onTips: () => void;
+  onPacing?: () => void;
+  pacingLabel?: string;
+  onFillers?: () => void;
+  fillers?: number;
+}) {
+  const hasTips = category.tips.length > 0;
+  const hasActions = hasTips || onPacing || onFillers;
+
   return (
     <View style={styles.card}>
       <View style={styles.cardHeader}>
         <Text style={styles.cardTitle}>{label}</Text>
         <Text style={styles.cardScore}>{category.score.toFixed(1)}</Text>
       </View>
+      <ScoreBar score={category.score} />
       <Text style={styles.note}>{category.note}</Text>
-      {category.tips.length ? (
-        <PrimaryButton variant="secondary" onPress={onTips}>Tips · {category.tips.length}</PrimaryButton>
+      {hasActions ? (
+        <View style={styles.cardActions}>
+          {hasTips ? (
+            <PrimaryButton variant="secondary" onPress={onTips}>Tips · {category.tips.length}</PrimaryButton>
+          ) : null}
+          {onPacing && pacingLabel ? (
+            <PrimaryButton variant="secondary" onPress={onPacing}>{pacingLabel}</PrimaryButton>
+          ) : null}
+          {onFillers && fillers ? (
+            <PrimaryButton variant="secondary" onPress={onFillers}>Fillers · {fillers}</PrimaryButton>
+          ) : null}
+        </View>
       ) : null}
     </View>
   );
@@ -142,25 +172,8 @@ const styles = StyleSheet.create({
   content: {
     gap: 12,
     padding: 18,
-    paddingBottom: 42
-  },
-  scoreSummary: {
-    alignItems: "center",
-    backgroundColor: "#17201c",
-    borderRadius: 8,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    padding: 18
-  },
-  scoreLabel: {
-    color: "#dfe8e1",
-    fontSize: 14,
-    fontWeight: "800"
-  },
-  scoreValue: {
-    color: "#ffffff",
-    fontSize: 34,
-    fontWeight: "900"
+    paddingBottom: 42,
+    paddingTop: 0
   },
   card: {
     backgroundColor: "#ffffff",
@@ -189,6 +202,11 @@ const styles = StyleSheet.create({
     color: "#4c5f56",
     fontSize: 14,
     lineHeight: 20
+  },
+  cardActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8
   },
   panel: {
     backgroundColor: "#f6faf7",

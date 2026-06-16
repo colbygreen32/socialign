@@ -1,6 +1,8 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image } from "expo-image";
 import { Redirect, router, useFocusEffect } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
 import type { Scenario } from "@socialign/shared/types";
 import { authFetch, readApiError } from "@/auth/api";
 import { useAuth } from "@/auth/AuthProvider";
@@ -38,10 +40,10 @@ export default function HomeScreen() {
 
   if (loading) {
     return (
-      <View style={styles.loadingShell}>
+      <SafeAreaView edges={["top"]} style={styles.loadingShell}>
         <ActivityIndicator color="#17201c" size="large" />
         <Text style={styles.loadingText}>Loading your account</Text>
-      </View>
+      </SafeAreaView>
     );
   }
 
@@ -50,30 +52,41 @@ export default function HomeScreen() {
   }
 
   return (
-    <ScrollView
-      contentContainerStyle={styles.content}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} />}
-      style={styles.shell}
-    >
+    <SafeAreaView edges={["top"]} style={styles.shell}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} />}
+        style={styles.scroll}
+      >
       <BrandHeader
         title="Choose a practice scenario"
-        subtitle={user ? `Hi, ${user.firstName}` : undefined}
         action={<PrimaryButton variant="ghost" onPress={signOutUser}>Sign out</PrimaryButton>}
       />
 
-      <PrimaryButton style={styles.createButton} onPress={() => router.push("/create")}>Create scenario</PrimaryButton>
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
       <View style={styles.grid}>
         {scenarios.map((scenario) => (
           <Pressable key={scenario.id} style={styles.card} onPress={() => router.push(`/scenario/${scenario.id}`)}>
-            {scenario.imageUrl ? <Image source={{ uri: scenario.imageUrl }} style={styles.image} /> : <View style={styles.imagePlaceholder} />}
-            <View style={styles.cardBody}>
-              <View style={styles.cardTop}>
-                <Text style={styles.cardTitle}>{scenario.title}</Text>
-                <ScorePill score={scenario.bestScore} />
+            <View style={styles.cardTopRow}>
+              <View style={styles.artWrap}>
+                {scenario.imageUrl ? (
+                  <Image contentFit="cover" contentPosition="top" source={{ uri: scenario.imageUrl }} style={styles.image} />
+                ) : (
+                  <View style={styles.imagePlaceholder} />
+                )}
+                <View style={styles.scoreWrap}>
+                  <ScorePill score={scenario.bestScore} />
+                </View>
               </View>
-              <DifficultyChip difficulty={scenario.difficulty} />
+              <View style={styles.titleBlock}>
+                <Text style={styles.cardTitle}>{scenario.title}</Text>
+                <View style={styles.chipWrap}>
+                  <DifficultyChip difficulty={scenario.difficulty} />
+                </View>
+              </View>
+            </View>
+            <View style={styles.cardCopy}>
               <Text style={styles.metaLabel}>Scenario</Text>
               <Text style={styles.metaText}>{scenario.setting}</Text>
               <Text style={styles.metaLabel}>Goal</Text>
@@ -82,7 +95,8 @@ export default function HomeScreen() {
           </Pressable>
         ))}
       </View>
-    </ScrollView>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
@@ -103,12 +117,12 @@ const styles = StyleSheet.create({
     backgroundColor: "#f6faf7",
     flex: 1
   },
+  scroll: {
+    flex: 1
+  },
   content: {
     padding: 18,
     paddingBottom: 42
-  },
-  createButton: {
-    marginBottom: 16
   },
   error: {
     backgroundColor: "#ffe0dc",
@@ -126,34 +140,58 @@ const styles = StyleSheet.create({
     borderColor: "#dfe8e1",
     borderRadius: 8,
     borderWidth: 1,
-    overflow: "hidden"
-  },
-  image: {
-    aspectRatio: 9 / 16.5,
-    backgroundColor: "#dce5df",
-    width: "100%"
-  },
-  imagePlaceholder: {
-    aspectRatio: 9 / 16.5,
-    backgroundColor: "#dce5df",
-    width: "100%"
-  },
-  cardBody: {
-    gap: 8,
+    gap: 12,
+    overflow: "hidden",
     padding: 14
   },
-  cardTop: {
+  cardTopRow: {
     alignItems: "flex-start",
     flexDirection: "row",
     gap: 12,
-    justifyContent: "space-between"
+    width: "100%"
+  },
+  artWrap: {
+    flexShrink: 0,
+    position: "relative",
+    width: 96
+  },
+  scoreWrap: {
+    bottom: -4,
+    left: -4,
+    position: "absolute"
+  },
+  image: {
+    backgroundColor: "#dce5df",
+    borderRadius: 8,
+    height: 128,
+    width: 96
+  },
+  imagePlaceholder: {
+    backgroundColor: "#dce5df",
+    borderRadius: 8,
+    height: 128,
+    width: 96
+  },
+  titleBlock: {
+    alignItems: "flex-start",
+    flex: 1,
+    flexShrink: 1,
+    gap: 8,
+    minWidth: 0
+  },
+  cardCopy: {
+    gap: 8
+  },
+  chipWrap: {
+    alignSelf: "flex-start"
   },
   cardTitle: {
+    alignSelf: "stretch",
     color: "#17201c",
-    flex: 1,
-    fontSize: 20,
+    flexShrink: 1,
+    fontSize: 18,
     fontWeight: "900",
-    lineHeight: 24
+    lineHeight: 22
   },
   metaLabel: {
     color: "#567267",

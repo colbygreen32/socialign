@@ -1,15 +1,29 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, ImageBackground, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ActivityIndicator,
+  Dimensions,
+  ImageBackground,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle
+} from "react-native";
 import {
   AudioModule,
   createAudioPlayer,
   RecordingPresets,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
-  type AudioPlayer
+  type AudioPlayer,
+  type RecordingOptions
 } from "expo-audio";
 import * as FileSystem from "expo-file-system/legacy";
+import { Fredoka_400Regular, Fredoka_600SemiBold, useFonts } from "@expo-google-fonts/fredoka";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import type {
   Conversation,
   ConversationMessage,
@@ -17,21 +31,120 @@ import type {
   OpeningResponse,
   Scenario,
   ScenarioDetailResponse,
-  TurnResponse,
   WordTiming
 } from "@socialign/shared/types";
-import { authFetch, readApiError } from "@/auth/api";
+import { MIN_RECORDING_MS, NO_SPEECH_TIMEOUT_MS, shouldEndTurnOnSilence } from "@socialign/shared/recording-end";
+import { authFetch, readApiError, uploadTurnRecording } from "@/auth/api";
 import { useAuth } from "@/auth/AuthProvider";
-import { DifficultyChip, PrimaryButton } from "@/components/ui";
+import { DifficultyChip, CircleBackButton, PrimaryButton, ScoreRing } from "@/components/ui";
 import { FeedbackView } from "@/components/FeedbackView";
+import {
+  RecordingWaveform,
+  advanceWaveformWithMetering,
+  createIdleWaveformLevels
+} from "@/components/RecordingWaveform";
 
 type SessionState = "idle" | "starting" | "recording" | "submitting" | "ai-speaking" | "scoring" | "complete" | "error";
 
 const MAX_USER_TURNS = 3;
 const emptyHistory: ConversationMessage[] = [];
 
+function createNativeRecordingOptions(options: RecordingOptions) {
+  const common = {
+    extension: options.extension,
+    sampleRate: options.sampleRate,
+    numberOfChannels: options.numberOfChannels,
+    bitRate: options.bitRate,
+    isMeteringEnabled: options.isMeteringEnabled ?? false
+  };
+
+  if (Platform.OS === "ios") {
+    return { ...common, ...options.ios };
+  }
+  if (Platform.OS === "android") {
+    return { ...common, ...options.android };
+  }
+  return { ...common, ...options.web };
+}
+
+const turnRecordingOptions = createNativeRecordingOptions({
+  ...RecordingPresets.HIGH_QUALITY,
+  isMeteringEnabled: true,
+  numberOfChannels: 1
+});
+// Room noise often sits around -50 dB; only treat louder levels as speech so silence can accumulate.
+const SPEECH_METERING_THRESHOLD_DB = -38;
+const METERING_POLL_MS = 50;
+
+const windowHeight = Dimensions.get("window").height;
+const CHAT_ZONE_HEIGHT_RATIO = 0.75;
+const CHAT_FADE_HEIGHT = 96;
+
+type MessageLayout = { y: number; height: number };
+
+function fadeOpacityForLayout(layout: MessageLayout | undefined, scrollY: number, fadeHeight: number) {
+  if (!layout) {
+    return 1;
+  }
+
+  const topInViewport = layout.y - scrollY;
+  if (topInViewport >= fadeHeight) {
+    return 1;
+  }
+  if (topInViewport + layout.height <= 0) {
+    return 0;
+  }
+
+  return Math.max(0, Math.min(1, topInViewport / fadeHeight));
+}
+
+function ChatBubble({
+  messageId,
+  scrollY,
+  layoutsRef,
+  fadeHeight,
+  style,
+  children,
+  onLayoutChange
+}: {
+  messageId: string;
+  scrollY: number;
+  layoutsRef: React.MutableRefObject<Record<string, MessageLayout>>;
+  fadeHeight: number;
+  style?: StyleProp<ViewStyle>;
+  children: ReactNode;
+  onLayoutChange?: () => void;
+}) {
+  const [layout, setLayout] = useState<MessageLayout | null>(null);
+  const resolvedLayout = layout ?? layoutsRef.current[messageId];
+  const opacity = fadeOpacityForLayout(resolvedLayout, scrollY, fadeHeight);
+
+  return (
+    <View
+      onLayout={(event) => {
+        const { y, height } = event.nativeEvent.layout;
+        const nextLayout = { y, height };
+        layoutsRef.current[messageId] = nextLayout;
+        setLayout((current) =>
+          current?.y === nextLayout.y && current.height === nextLayout.height ? current : nextLayout
+        );
+        onLayoutChange?.();
+      }}
+      style={[style, { opacity }]}
+    >
+      {children}
+    </View>
+  );
+}
+
 export default function ScenarioScreen() {
+  useFonts({
+    Fredoka_400Regular,
+    Fredoka_600SemiBold
+  });
+
   const { loading, user } = useAuth();
+  const insets = useSafeAreaInsets();
   const { scenarioId } = useLocalSearchParams<{ scenarioId: string }>();
   const [scenario, setScenario] = useState<Scenario | null>(null);
   const [bestConversation, setBestConversation] = useState<Conversation | null>(null);
@@ -43,15 +156,47 @@ export default function ScenarioScreen() {
   const [error, setError] = useState("");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [scenarioLoading, setScenarioLoading] = useState(true);
+  const [sessionStarted, setSessionStarted] = useState(false);
+  const [hidePreviousResults, setHidePreviousResults] = useState(false);
+  const [waveformLevels, setWaveformLevels] = useState(createIdleWaveformLevels);
   const historyRef = useRef<ConversationMessage[]>(emptyHistory);
   const conversationIdRef = useRef<string | null>(null);
   const recordingRef = useRef<InstanceType<typeof AudioModule.AudioRecorder> | null>(null);
   const playerRef = useRef<AudioPlayer | null>(null);
   const recordingStartedAtRef = useRef(0);
   const revealTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const meteringIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const autoEndingTurnRef = useRef(false);
+  const hasDetectedSpeechRef = useRef(false);
+  const firstSpeechAtRef = useRef<number | null>(null);
+  const lastSpeechAtRef = useRef(0);
+  const speechTimingRef = useRef<number | null>(null);
+  const chatScrollRef = useRef<ScrollView>(null);
+  const chatViewportHeightRef = useRef(0);
+  const chatContentHeightRef = useRef(0);
+  const messageLayoutsRef = useRef<Record<string, MessageLayout>>({});
+  const [chatScrollY, setChatScrollY] = useState(0);
+  const chatZoneHeight = windowHeight * CHAT_ZONE_HEIGHT_RATIO;
+
+  const scrollChatToBottom = useCallback((animated = false) => {
+    requestAnimationFrame(() => {
+      const viewportHeight = chatViewportHeightRef.current;
+      const contentHeight = chatContentHeightRef.current;
+
+      if (viewportHeight > 0 && contentHeight > viewportHeight) {
+        chatScrollRef.current?.scrollTo({ y: contentHeight - viewportHeight, animated });
+        return;
+      }
+
+      chatScrollRef.current?.scrollToEnd({ animated });
+    });
+  }, []);
 
   const selectedFeedback = feedback ?? bestConversation?.feedback ?? null;
   const selectedHistory = feedback ? history : bestConversation?.transcript ?? history;
+  const showingPreviousResults =
+    !hidePreviousResults && sessionState === "idle" && !feedback && Boolean(bestConversation?.feedback);
+  const showingResults = Boolean(feedback) || showingPreviousResults;
 
   const loadScenario = useCallback(async () => {
     if (!scenarioId || !user) {
@@ -77,6 +222,19 @@ export default function ScenarioScreen() {
   }, [scenarioId, user]);
 
   useEffect(() => {
+    setSessionStarted(false);
+    setHidePreviousResults(false);
+  }, [scenarioId]);
+
+  useEffect(() => {
+    if (!sessionStarted) {
+      return;
+    }
+
+    scrollChatToBottom(false);
+  }, [sessionStarted, history, sessionState, revealedWordCounts, scrollChatToBottom]);
+
+  useEffect(() => {
     void loadScenario();
   }, [loadScenario]);
 
@@ -96,6 +254,9 @@ export default function ScenarioScreen() {
     return () => {
       if (revealTimerRef.current) {
         clearInterval(revealTimerRef.current);
+      }
+      if (meteringIntervalRef.current) {
+        clearInterval(meteringIntervalRef.current);
       }
       void recordingRef.current?.stop();
       playerRef.current?.remove();
@@ -125,7 +286,88 @@ export default function ScenarioScreen() {
     return { id, speaker: "ai", text, wordTimings };
   }
 
+  function stopMeteringMonitor() {
+    if (meteringIntervalRef.current) {
+      clearInterval(meteringIntervalRef.current);
+      meteringIntervalRef.current = null;
+    }
+  }
+
+  function captureSpeechTiming() {
+    if (!hasDetectedSpeechRef.current || firstSpeechAtRef.current === null) {
+      speechTimingRef.current = null;
+      return;
+    }
+
+    speechTimingRef.current = Math.max(1, lastSpeechAtRef.current - firstSpeechAtRef.current);
+  }
+
+  function pushWaveformSample(metering: number) {
+    setWaveformLevels((current) => advanceWaveformWithMetering(current, metering, Date.now()));
+  }
+
+  function resetWaveformLevels() {
+    setWaveformLevels(createIdleWaveformLevels());
+  }
+
+  function handleRecorderMetering(metering: number) {
+    if (autoEndingTurnRef.current || !recordingRef.current) {
+      return;
+    }
+
+    const now = Date.now();
+    const hasMinimumRecordingTimePassed = now - recordingStartedAtRef.current > MIN_RECORDING_MS;
+
+    if (metering > SPEECH_METERING_THRESHOLD_DB) {
+      hasDetectedSpeechRef.current = true;
+      if (firstSpeechAtRef.current === null) {
+        firstSpeechAtRef.current = now;
+      }
+      lastSpeechAtRef.current = now;
+    }
+
+    pushWaveformSample(metering);
+
+    if (metering > SPEECH_METERING_THRESHOLD_DB) {
+      return;
+    }
+
+    const silenceDuration = now - lastSpeechAtRef.current;
+    const noSpeechDuration = now - recordingStartedAtRef.current;
+
+    if (
+      hasDetectedSpeechRef.current &&
+      hasMinimumRecordingTimePassed &&
+      shouldEndTurnOnSilence(silenceDuration, {})
+    ) {
+      void endTurn();
+      return;
+    }
+
+    if (!hasDetectedSpeechRef.current && noSpeechDuration > NO_SPEECH_TIMEOUT_MS) {
+      void endTurn();
+    }
+  }
+
+  function startMeteringMonitor() {
+    stopMeteringMonitor();
+    meteringIntervalRef.current = setInterval(() => {
+      const recording = recordingRef.current;
+      if (!recording || autoEndingTurnRef.current) {
+        return;
+      }
+
+      const status = recording.getStatus();
+      if (!status.isRecording || typeof status.metering !== "number") {
+        return;
+      }
+
+      handleRecorderMetering(status.metering);
+    }, METERING_POLL_MS);
+  }
+
   function resetSession() {
+    stopMeteringMonitor();
     void recordingRef.current?.stop();
     recordingRef.current = null;
     playerRef.current?.remove();
@@ -137,15 +379,47 @@ export default function ScenarioScreen() {
     setFeedback(null);
     setElapsedSeconds(0);
     setError("");
+    autoEndingTurnRef.current = false;
+    hasDetectedSpeechRef.current = false;
+    firstSpeechAtRef.current = null;
+    speechTimingRef.current = null;
+    resetWaveformLevels();
+    messageLayoutsRef.current = {};
+    setChatScrollY(0);
+    setSessionStarted(false);
     setSessionState("idle");
   }
 
-  async function startSession() {
+  function prepareForPractice() {
+    resetSession();
+    setHidePreviousResults(true);
+  }
+
+  function handleBack() {
+    router.replace("/");
+  }
+
+  function handleIntroStart() {
+    setSessionStarted(true);
+    void beginLiveSession();
+  }
+
+  async function beginLiveSession() {
     if (!scenario) {
       return;
     }
 
-    resetSession();
+    void recordingRef.current?.stop();
+    recordingRef.current = null;
+    playerRef.current?.remove();
+    playerRef.current = null;
+    conversationIdRef.current = null;
+    setConversationHistory([]);
+    setCompletedUserTurns(0);
+    setRevealedWordCounts({});
+    setFeedback(null);
+    setElapsedSeconds(0);
+    setError("");
     setSessionState("starting");
 
     try {
@@ -182,21 +456,32 @@ export default function ScenarioScreen() {
       playsInSilentMode: true
     });
 
-    const recording = new AudioModule.AudioRecorder(RecordingPresets.HIGH_QUALITY);
+    const recording = new AudioModule.AudioRecorder(turnRecordingOptions);
     await recording.prepareToRecordAsync();
     recording.record();
     recordingRef.current = recording;
-    recordingStartedAtRef.current = Date.now();
+    autoEndingTurnRef.current = false;
+    hasDetectedSpeechRef.current = false;
+    firstSpeechAtRef.current = null;
+    speechTimingRef.current = null;
+    const now = Date.now();
+    recordingStartedAtRef.current = now;
+    lastSpeechAtRef.current = now;
+    resetWaveformLevels();
     setElapsedSeconds(0);
     setSessionState("recording");
+    startMeteringMonitor();
   }
 
   async function endTurn() {
     const recording = recordingRef.current;
-    if (!recording || sessionState !== "recording") {
+    if (!recording || autoEndingTurnRef.current || !recording.getStatus().isRecording) {
       return;
     }
 
+    autoEndingTurnRef.current = true;
+    stopMeteringMonitor();
+    captureSpeechTiming();
     setSessionState("submitting");
     try {
       await recording.stop();
@@ -205,8 +490,11 @@ export default function ScenarioScreen() {
       if (!uri) {
         throw new Error("Could not save your recording.");
       }
-      await submitTurn(uri, Math.max(1, Date.now() - recordingStartedAtRef.current));
+      const speechActiveMs =
+        speechTimingRef.current ?? Math.max(1, Date.now() - recordingStartedAtRef.current);
+      await submitTurn(uri, speechActiveMs);
     } catch (recordingError) {
+      autoEndingTurnRef.current = false;
       setError(recordingError instanceof Error ? recordingError.message : "Could not finish the recording.");
       setSessionState("error");
     }
@@ -217,29 +505,19 @@ export default function ScenarioScreen() {
       return;
     }
 
-    const formData = new FormData();
-    formData.append("scenarioId", scenario.id);
-    formData.append("history", JSON.stringify(historyRef.current));
-    formData.append("speechActiveMs", String(speechActiveMs));
-    if (conversationIdRef.current) {
-      formData.append("conversationId", conversationIdRef.current);
+    const fileUri = uri.startsWith("file://") ? uri : `file://${uri}`;
+    const fileInfo = await FileSystem.getInfoAsync(fileUri);
+    if (!fileInfo.exists || !("size" in fileInfo) || fileInfo.size < 512) {
+      throw new Error("Could not save your recording. Try speaking a little longer before ending the turn.");
     }
-    formData.append("audio", {
-      uri,
-      name: "turn.m4a",
-      type: "audio/m4a"
-    } as unknown as Blob);
 
     try {
-      const response = await authFetch("/api/turn", {
-        method: "POST",
-        body: formData
+      const turn = await uploadTurnRecording(fileUri, {
+        scenarioId: scenario.id,
+        history: JSON.stringify(historyRef.current),
+        speechActiveMs: String(speechActiveMs),
+        ...(conversationIdRef.current ? { conversationId: conversationIdRef.current } : {})
       });
-      if (!response.ok) {
-        throw new Error(await readApiError(response));
-      }
-
-      const turn = (await response.json()) as TurnResponse;
       setCompletedUserTurns(turn.turnIndex);
       const aiMessage = createAiMessage(turn.aiText, turn.wordTimings);
       const updatedHistory = appendConversationMessages(
@@ -341,115 +619,192 @@ export default function ScenarioScreen() {
 
   if (scenarioLoading) {
     return (
-      <View style={styles.loading}>
+      <SafeAreaView edges={["top"]} style={styles.loading}>
         <ActivityIndicator color="#17201c" />
         <Text style={styles.loadingText}>Loading scenario</Text>
-      </View>
+      </SafeAreaView>
     );
   }
 
   if (!scenario) {
     return (
-      <View style={styles.loading}>
+      <SafeAreaView edges={["top"]} style={styles.loading}>
         <Text style={styles.loadingText}>{error || "Scenario not found."}</Text>
         <PrimaryButton onPress={() => router.replace("/")}>Back to scenarios</PrimaryButton>
-      </View>
+      </SafeAreaView>
     );
   }
 
-  if (selectedFeedback) {
+  if (showingResults && selectedFeedback) {
     return (
-      <View style={styles.resultsShell}>
+      <SafeAreaView edges={["top"]} style={styles.resultsShell}>
         <View style={styles.resultsHeader}>
-          <PrimaryButton variant="ghost" onPress={() => router.replace("/")}>Socialign</PrimaryButton>
-          <Text style={styles.resultsTitle}>Communication Feedback</Text>
+          <CircleBackButton onPress={handleBack} />
+          <ScoreRing score={selectedFeedback.overallScore} />
         </View>
         <FeedbackView
           aiRole={scenario.aiRole}
           feedback={selectedFeedback}
           history={selectedHistory}
           onPickScenario={() => router.replace("/")}
-          onPracticeAgain={feedback ? resetSession : startSession}
+          onPracticeAgain={prepareForPractice}
         />
-      </View>
+      </SafeAreaView>
     );
   }
 
   return (
-    <ImageBackground resizeMode="cover" source={scenario.imageUrl ? { uri: scenario.imageUrl } : undefined} style={styles.background}>
-      <View style={styles.scrim} />
-      <View style={styles.topBar}>
-        <PrimaryButton variant="ghost" textStyle={styles.topButtonText} onPress={() => router.replace("/")}>Socialign</PrimaryButton>
-        <DifficultyChip difficulty={scenario.difficulty} />
-      </View>
+    <View style={styles.screen}>
+      <ImageBackground
+        resizeMode="cover"
+        source={scenario.imageUrl ? { uri: scenario.imageUrl } : undefined}
+        style={[styles.fullBleedBackground, { height: windowHeight }]}
+      />
+      <View pointerEvents="none" style={[styles.scrim, { height: windowHeight }]} />
 
-      <View style={styles.scenarioCopy}>
-        <Text style={styles.scenarioTitle}>{scenario.title}</Text>
-        <Text style={styles.scenarioMeta}>{scenario.setting}</Text>
-        <Text style={styles.scenarioGoal}>{scenario.goal}</Text>
-      </View>
-
-      <View style={styles.chatOverlay}>
-        <View style={styles.chatHeader}>
-          <Text style={styles.chatTitle}>{scenario.aiRole}</Text>
-          <Text style={styles.turnPill}>{Math.min(completedUserTurns, MAX_USER_TURNS)} / {MAX_USER_TURNS}</Text>
+      <View style={styles.foreground}>
+        <View style={[styles.scenarioHeader, { paddingTop: insets.top + 8 }]}>
+          <View style={styles.topBar}>
+            <CircleBackButton onPress={handleBack} tone="overlay" />
+            {sessionStarted ? (
+              <Text style={styles.turnPill}>
+                {Math.min(completedUserTurns, MAX_USER_TURNS)} / {MAX_USER_TURNS}
+              </Text>
+            ) : (
+              <DifficultyChip difficulty={scenario.difficulty} />
+            )}
+          </View>
+          <Text style={styles.scenarioTitle}>{scenario.title}</Text>
         </View>
 
-        <ScrollView contentContainerStyle={styles.messages}>
-          {history.length === 0 && sessionState === "idle" ? (
-            <View style={styles.emptyState}>
-              <Text style={styles.emptyTitle}>Ready when you are</Text>
-              <PrimaryButton onPress={startSession}>Start session</PrimaryButton>
+        {!sessionStarted ? (
+          <View style={[styles.introCopy, { paddingBottom: insets.bottom + 24 }]}>
+            <View style={styles.introCard}>
+              <Text style={styles.introMetaLabel}>Scenario</Text>
+              <Text style={styles.introMetaText}>{scenario.setting}</Text>
+              <Text style={styles.introMetaLabel}>Goal</Text>
+              <Text style={styles.introMetaText}>{scenario.goal}</Text>
+              <PrimaryButton style={styles.introStartButton} onPress={handleIntroStart}>Start</PrimaryButton>
             </View>
-          ) : null}
+          </View>
+        ) : (
+          <View style={[styles.chatZone, { height: chatZoneHeight, bottom: -insets.bottom, paddingBottom: insets.bottom }]}>
+            <ScrollView
+              ref={chatScrollRef}
+              contentContainerStyle={styles.messages}
+              scrollEventThrottle={16}
+              showsVerticalScrollIndicator={false}
+              onContentSizeChange={(_width, height) => {
+                chatContentHeightRef.current = height;
+                if (sessionStarted) {
+                  scrollChatToBottom(false);
+                }
+              }}
+              onLayout={(event) => {
+                chatViewportHeightRef.current = event.nativeEvent.layout.height;
+              }}
+              onScroll={(event) => setChatScrollY(event.nativeEvent.contentOffset.y)}
+            >
+              {history.map((message) => {
+                const revealedCount = revealedWordCounts[message.id];
+                const awaitingFirstWord =
+                  message.speaker === "ai" && message.wordTimings?.length && revealedCount === 0;
 
-          {history.map((message) => (
-            <View key={message.id} style={[styles.message, message.speaker === "user" ? styles.userMessage : styles.aiMessage]}>
-              <Text style={styles.speaker}>{message.speaker === "user" ? "You" : scenario.aiRole}</Text>
-              {message.speaker === "ai" && message.wordTimings?.length ? (
-                <TimedText message={message} revealedCount={revealedWordCounts[message.id]} />
-              ) : (
-                <Text style={styles.messageText}>{message.text}</Text>
-              )}
-            </View>
-          ))}
+                if (awaitingFirstWord) {
+                  return null;
+                }
 
-          {sessionState === "starting" || sessionState === "ai-speaking" || sessionState === "submitting" || sessionState === "scoring" ? (
-            <View style={styles.statusRow}>
-              <ActivityIndicator color="#17201c" />
-              <Text style={styles.statusText}>{statusLabel(sessionState)}</Text>
-            </View>
-          ) : null}
+                return (
+                <ChatBubble
+                  key={message.id}
+                  fadeHeight={CHAT_FADE_HEIGHT}
+                  layoutsRef={messageLayoutsRef}
+                  messageId={message.id}
+                  onLayoutChange={scrollChatToBottom}
+                  scrollY={chatScrollY}
+                  style={[styles.message, message.speaker === "user" ? styles.userMessage : styles.aiMessage]}
+                >
+                  {message.speaker === "ai" && message.wordTimings?.length ? (
+                    <TimedText message={message} revealedCount={revealedCount} />
+                  ) : (
+                    <Text style={styles.messageText}>{message.text}</Text>
+                  )}
+                </ChatBubble>
+                );
+              })}
 
-          {sessionState === "recording" ? (
-            <View style={[styles.message, styles.userMessage]}>
-              <Text style={styles.speaker}>You</Text>
-              <Text style={styles.messageText}>Recording · {formatTime(elapsedSeconds)}</Text>
-              <PrimaryButton variant="secondary" onPress={endTurn}>End turn</PrimaryButton>
-            </View>
-          ) : null}
+              {sessionState === "starting" || sessionState === "scoring" ? (
+                <ChatBubble
+                  fadeHeight={CHAT_FADE_HEIGHT}
+                  layoutsRef={messageLayoutsRef}
+                  messageId="status-indicator"
+                  onLayoutChange={scrollChatToBottom}
+                  scrollY={chatScrollY}
+                  style={styles.statusRow}
+                >
+                  <ActivityIndicator color="#17201c" />
+                  <Text style={styles.statusText}>{statusLabel(sessionState)}</Text>
+                </ChatBubble>
+              ) : null}
 
-          {sessionState === "error" ? (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>{error || "Something went wrong."}</Text>
-              <PrimaryButton onPress={history.length ? startSession : startSession}>Try again</PrimaryButton>
-            </View>
-          ) : null}
-        </ScrollView>
+              {sessionState === "recording" || sessionState === "submitting" ? (
+                <ChatBubble
+                  fadeHeight={CHAT_FADE_HEIGHT}
+                  layoutsRef={messageLayoutsRef}
+                  messageId="active-user-turn"
+                  onLayoutChange={scrollChatToBottom}
+                  scrollY={chatScrollY}
+                  style={[styles.message, styles.userMessage, styles.recordingUserMessage]}
+                >
+                  {sessionState === "recording" ? (
+                    <View style={styles.recordingBubbleContent}>
+                      <RecordingWaveform levels={waveformLevels} />
+                      <Text style={styles.recordingTime}>{formatTime(elapsedSeconds)}</Text>
+                    </View>
+                  ) : (
+                    <View style={styles.submittingBubble}>
+                      <ActivityIndicator color="#17201c" />
+                    </View>
+                  )}
+                </ChatBubble>
+              ) : null}
+
+              {sessionState === "error" ? (
+                <ChatBubble
+                  fadeHeight={CHAT_FADE_HEIGHT}
+                  layoutsRef={messageLayoutsRef}
+                  messageId="session-error"
+                  onLayoutChange={scrollChatToBottom}
+                  scrollY={chatScrollY}
+                  style={styles.errorBox}
+                >
+                  <Text style={styles.errorText}>{error || "Something went wrong."}</Text>
+                  <PrimaryButton onPress={() => void beginLiveSession()}>Try again</PrimaryButton>
+                </ChatBubble>
+              ) : null}
+            </ScrollView>
+          </View>
+        )}
       </View>
-    </ImageBackground>
+    </View>
   );
 }
 
 function TimedText({ message, revealedCount }: { message: ConversationMessage; revealedCount?: number }) {
   const words = message.wordTimings ?? [];
   const visibleCount = revealedCount ?? words.length;
+  const visibleWords = words.slice(0, visibleCount);
+
+  if (!visibleWords.length) {
+    return null;
+  }
+
   return (
-    <Text style={styles.messageText}>
-      {words.map((word, index) => (
-        <Text key={`${word.word}-${index}`} style={index < visibleCount ? styles.visibleWord : styles.hiddenWord}>
+    <Text accessibilityLabel={message.text} style={styles.messageText}>
+      {visibleWords.map((word, index) => (
+        <Text key={`${word.word}-${index}`}>
           {word.word}
-          {index < words.length - 1 ? " " : ""}
+          {index < visibleWords.length - 1 ? " " : ""}
         </Text>
       ))}
     </Text>
@@ -484,75 +839,76 @@ function formatTime(seconds: number) {
 }
 
 const styles = StyleSheet.create({
-  background: {
+  screen: {
     backgroundColor: "#17201c",
     flex: 1
   },
+  fullBleedBackground: {
+    left: 0,
+    position: "absolute",
+    right: 0,
+    top: 0
+  },
   scrim: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(0,0,0,0.24)"
+    backgroundColor: "rgba(0,0,0,0.24)",
+    left: 0,
+    position: "absolute",
+    right: 0,
+    top: 0
+  },
+  foreground: {
+    flex: 1
+  },
+  scenarioHeader: {
+    gap: 8,
+    paddingHorizontal: 16
   },
   topBar: {
     alignItems: "center",
     flexDirection: "row",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingTop: 54
-  },
-  topButtonText: {
-    color: "#ffffff"
-  },
-  scenarioCopy: {
-    gap: 8,
-    paddingHorizontal: 18,
-    paddingTop: 34
+    justifyContent: "space-between"
   },
   scenarioTitle: {
     color: "#ffffff",
-    fontSize: 32,
+    fontSize: 28,
     fontWeight: "900",
-    lineHeight: 36,
-    textShadowColor: "rgba(0,0,0,0.4)",
-    textShadowRadius: 10
+    lineHeight: 32
   },
-  scenarioMeta: {
-    color: "#edf5ef",
+  introCopy: {
+    flex: 1,
+    justifyContent: "flex-end",
+    paddingHorizontal: 18
+  },
+  introCard: {
+    backgroundColor: "rgba(246,250,247,0.92)",
+    borderRadius: 16,
+    gap: 8,
+    padding: 18
+  },
+  introMetaLabel: {
+    color: "#567267",
+    fontSize: 12,
+    fontWeight: "900",
+    marginTop: 8,
+    textTransform: "uppercase"
+  },
+  introMetaText: {
+    color: "#405149",
     fontSize: 15,
     lineHeight: 21
   },
-  scenarioGoal: {
-    color: "#ffffff",
-    fontSize: 14,
-    fontWeight: "700",
-    lineHeight: 20
+  introStartButton: {
+    marginTop: 16
   },
-  chatOverlay: {
-    backgroundColor: "rgba(246,250,247,0.94)",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+  chatZone: {
     bottom: 0,
-    height: "52%",
     left: 0,
     overflow: "hidden",
     position: "absolute",
     right: 0
   },
-  chatHeader: {
-    alignItems: "center",
-    borderBottomColor: "rgba(23,32,28,0.12)",
-    borderBottomWidth: 1,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    paddingHorizontal: 18,
-    paddingVertical: 14
-  },
-  chatTitle: {
-    color: "#17201c",
-    fontSize: 18,
-    fontWeight: "900"
-  },
   turnPill: {
-    backgroundColor: "#17201c",
+    backgroundColor: "rgba(23,32,28,0.72)",
     borderRadius: 999,
     color: "#ffffff",
     fontSize: 12,
@@ -562,68 +918,80 @@ const styles = StyleSheet.create({
     paddingVertical: 5
   },
   messages: {
+    flexGrow: 1,
     gap: 10,
-    padding: 14,
-    paddingBottom: 32
+    justifyContent: "flex-end",
+    paddingBottom: 32,
+    paddingHorizontal: 14,
+    paddingTop: CHAT_FADE_HEIGHT
   },
-  emptyState: {
+  recordingBubbleContent: {
     alignItems: "center",
-    gap: 12,
-    justifyContent: "center",
-    minHeight: 180
+    flexDirection: "row",
+    gap: 10,
+    minWidth: 240,
+    width: "100%"
   },
-  emptyTitle: {
+  recordingTime: {
     color: "#17201c",
-    fontSize: 22,
-    fontWeight: "900"
+    flexShrink: 0,
+    fontFamily: "Fredoka_600SemiBold",
+    fontSize: 14,
+    minWidth: 42
+  },
+  submittingBubble: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 68,
+    paddingVertical: 8
   },
   message: {
-    borderRadius: 8,
-    gap: 6,
-    maxWidth: "88%",
-    padding: 12
+    borderRadius: 18,
+    gap: 8,
+    maxWidth: "78%",
+    paddingHorizontal: 14,
+    paddingVertical: 10
   },
   aiMessage: {
     alignSelf: "flex-start",
-    backgroundColor: "#ffffff"
+    backgroundColor: "rgba(255,255,255,0.94)"
   },
   userMessage: {
     alignSelf: "flex-end",
-    backgroundColor: "#dfeee3"
+    backgroundColor: "rgba(223,238,227,0.94)"
   },
-  speaker: {
-    color: "#567267",
-    fontSize: 12,
-    fontWeight: "900"
+  recordingUserMessage: {
+    minWidth: "62%"
   },
   messageText: {
     color: "#17201c",
-    fontSize: 15,
-    lineHeight: 21
-  },
-  visibleWord: {
-    opacity: 1
-  },
-  hiddenWord: {
-    opacity: 0.2
+    fontFamily: "Fredoka_400Regular",
+    fontSize: 16,
+    letterSpacing: 0.15,
+    lineHeight: 23
   },
   statusRow: {
     alignItems: "center",
     alignSelf: "center",
+    backgroundColor: "rgba(255,255,255,0.88)",
+    borderRadius: 18,
     flexDirection: "row",
     gap: 8,
-    padding: 10
+    paddingHorizontal: 14,
+    paddingVertical: 10
   },
   statusText: {
     color: "#405149",
-    fontSize: 14,
-    fontWeight: "700"
+    fontFamily: "Fredoka_600SemiBold",
+    fontSize: 14
   },
   errorBox: {
-    backgroundColor: "#ffe0dc",
-    borderRadius: 8,
+    alignSelf: "center",
+    backgroundColor: "rgba(255,224,220,0.94)",
+    borderRadius: 18,
     gap: 10,
-    padding: 12
+    maxWidth: "88%",
+    padding: 14
   },
   errorText: {
     color: "#8f2d1f",
@@ -650,14 +1018,9 @@ const styles = StyleSheet.create({
   resultsHeader: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 12,
+    justifyContent: "space-between",
+    paddingBottom: 18,
     paddingHorizontal: 16,
-    paddingTop: 54
-  },
-  resultsTitle: {
-    color: "#17201c",
-    flex: 1,
-    fontSize: 22,
-    fontWeight: "900"
+    paddingTop: 0
   }
 });

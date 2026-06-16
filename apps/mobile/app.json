@@ -29,7 +29,9 @@
           "microphonePermission": "Socialign records your practice responses so the AI can reply and score the conversation."
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-image",
+      "expo-font"
     ],
     "extra": {
       "router": {},

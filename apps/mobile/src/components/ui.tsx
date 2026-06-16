@@ -24,6 +24,38 @@ export function BrandHeader({
   );
 }
 
+export function CircleBackButton({
+  onPress,
+  tone = "light"
+}: {
+  onPress: () => void;
+  tone?: "light" | "overlay";
+}) {
+  const isOverlay = tone === "overlay";
+
+  return (
+    <Pressable
+      accessibilityLabel="Back"
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.circleBackButton,
+        isOverlay ? styles.circleBackButtonOverlay : styles.circleBackButtonLight,
+        pressed ? styles.circleBackButtonPressed : null
+      ]}
+    >
+      <Text
+        style={[
+          styles.circleBackArrow,
+          isOverlay ? styles.circleBackArrowOverlay : styles.circleBackArrowLight
+        ]}
+      >
+        ←
+      </Text>
+    </Pressable>
+  );
+}
+
 export function PrimaryButton({
   children,
   variant = "primary",
@@ -71,6 +103,162 @@ export function ScorePill({ score }: { score?: number | null }) {
   }
 
   return <Text style={[styles.scorePill, styles[`score_${scoreTier(score)}`]]}>{score.toFixed(1)}</Text>;
+}
+
+const SCORE_TIER_COLORS: Record<ReturnType<typeof scoreTier>, string> = {
+  good: "#77c6a8",
+  fair: "#e8b87a",
+  low: "#e07a6f"
+};
+
+const SCORE_RING_TRACK = "#e3ebe6";
+
+function buildScoreRingLayout(displaySize: number) {
+  const renderScale = 2;
+  const size = displaySize * renderScale;
+  const segmentCount = 200;
+  const ringThickness = Math.max(10, Math.round(size * 0.14));
+  const ringRadius = size / 2 - ringThickness / 2;
+  const segmentWidth = (2 * Math.PI * ringRadius) / segmentCount + renderScale * 1.5;
+
+  return {
+    center: size / 2,
+    renderScale,
+    ringRadius,
+    ringThickness,
+    segmentCount,
+    segmentWidth,
+    size
+  };
+}
+
+function ScoreRingSegment({
+  angle,
+  center,
+  color,
+  ringRadius,
+  ringThickness,
+  segmentWidth
+}: {
+  angle: number;
+  center: number;
+  color: string;
+  ringRadius: number;
+  ringThickness: number;
+  segmentWidth: number;
+}) {
+  const radians = (angle * Math.PI) / 180;
+  const left = center + ringRadius * Math.cos(radians) - segmentWidth / 2;
+  const top = center + ringRadius * Math.sin(radians) - ringThickness / 2;
+
+  return (
+    <View
+      style={{
+        backgroundColor: color,
+        borderRadius: segmentWidth,
+        height: ringThickness,
+        left,
+        position: "absolute",
+        top,
+        transform: [{ rotate: `${angle + 90}deg` }],
+        width: segmentWidth
+      }}
+    />
+  );
+}
+
+function ScoreRingDisc({
+  activeColor,
+  activeSegments,
+  layout
+}: {
+  activeColor: string;
+  activeSegments: number;
+  layout: ReturnType<typeof buildScoreRingLayout>;
+}) {
+  const segmentProps = {
+    center: layout.center,
+    ringRadius: layout.ringRadius,
+    ringThickness: layout.ringThickness,
+    segmentWidth: layout.segmentWidth
+  };
+
+  return (
+    <>
+      {Array.from({ length: layout.segmentCount }, (_, index) => {
+        const angle = (index / layout.segmentCount) * 360 - 90;
+        return (
+          <ScoreRingSegment
+            key={`track-${index}`}
+            angle={angle}
+            color={SCORE_RING_TRACK}
+            {...segmentProps}
+          />
+        );
+      })}
+      {Array.from({ length: activeSegments }, (_, index) => {
+        const angle = (index / layout.segmentCount) * 360 - 90;
+        return (
+          <ScoreRingSegment
+            key={`progress-${index}`}
+            angle={angle}
+            color={activeColor}
+            {...segmentProps}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+export function ScoreRing({ score, size = 56 }: { score: number; size?: number }) {
+  const normalizedScore = Math.min(10, Math.max(0, score));
+  const progress = normalizedScore / 10;
+  const tier = scoreTier(normalizedScore);
+  const activeColor = SCORE_TIER_COLORS[tier];
+  const layout = buildScoreRingLayout(size);
+  const activeSegments = Math.round(progress * layout.segmentCount);
+
+  return (
+    <View
+      accessibilityLabel={`Score ${normalizedScore.toFixed(1)} out of 10`}
+      accessibilityRole="image"
+      style={[styles.scoreRingRoot, { height: size, width: size }]}
+    >
+      <View
+        pointerEvents="none"
+        style={[
+          styles.scoreRingCanvas,
+          {
+            height: layout.size,
+            left: -size / 2,
+            top: -size / 2,
+            transform: [{ scale: 1 / layout.renderScale }],
+            width: layout.size
+          }
+        ]}
+      >
+        <ScoreRingDisc activeColor={activeColor} activeSegments={activeSegments} layout={layout} />
+      </View>
+      <Text style={styles.scoreRingLabel}>{normalizedScore.toFixed(1)}</Text>
+    </View>
+  );
+}
+
+export function ScoreBar({ score, size = "compact" }: { score: number; size?: "compact" | "large" }) {
+  const normalizedScore = Math.min(10, Math.max(0, score));
+  const tier = scoreTier(normalizedScore);
+
+  return (
+    <View
+      accessibilityLabel={`${normalizedScore.toFixed(1)} out of 10`}
+      accessibilityRole="progressbar"
+      accessibilityValue={{ min: 0, max: 10, now: normalizedScore }}
+      style={[styles.scoreBarTrack, size === "large" ? styles.scoreBarLarge : styles.scoreBarCompact]}
+    >
+      <View style={[styles.scoreBarFill, styles[`scoreBarFill_${tier}`], { width: `${normalizedScore * 10}%` }]} />
+    </View>
+  );
 }
 
 export function FieldLabel({ children }: { children: React.ReactNode }) {
@@ -138,6 +326,38 @@ const styles = StyleSheet.create({
   buttonTextSecondary: {
     color: "#17201c"
   },
+  circleBackButton: {
+    alignItems: "center",
+    borderRadius: 999,
+    borderWidth: 1,
+    height: 40,
+    justifyContent: "center",
+    width: 40
+  },
+  circleBackButtonLight: {
+    backgroundColor: "#ffffff",
+    borderColor: "#dfe8e1"
+  },
+  circleBackButtonOverlay: {
+    backgroundColor: "rgba(23,32,28,0.52)",
+    borderColor: "rgba(255,255,255,0.28)"
+  },
+  circleBackButtonPressed: {
+    opacity: 0.82
+  },
+  circleBackArrow: {
+    fontSize: 20,
+    fontWeight: "700",
+    includeFontPadding: false,
+    lineHeight: 22,
+    marginLeft: -1
+  },
+  circleBackArrowLight: {
+    color: "#17201c"
+  },
+  circleBackArrowOverlay: {
+    color: "#ffffff"
+  },
   chip: {
     borderRadius: 999,
     fontSize: 12,
@@ -182,6 +402,45 @@ const styles = StyleSheet.create({
   score_low: {
     backgroundColor: "#ffe0dc",
     color: "#8f2d1f"
+  },
+  scoreRingRoot: {
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden"
+  },
+  scoreRingCanvas: {
+    position: "absolute"
+  },
+  scoreRingLabel: {
+    color: "#17201c",
+    fontSize: 14,
+    fontVariant: ["tabular-nums"],
+    fontWeight: "900"
+  },
+  scoreBarTrack: {
+    backgroundColor: "#dbe1d9",
+    borderRadius: 999,
+    overflow: "hidden",
+    width: "100%"
+  },
+  scoreBarCompact: {
+    height: 8
+  },
+  scoreBarLarge: {
+    height: 12
+  },
+  scoreBarFill: {
+    borderRadius: 999,
+    height: "100%"
+  },
+  scoreBarFill_good: {
+    backgroundColor: "#77c6a8"
+  },
+  scoreBarFill_fair: {
+    backgroundColor: "#e8b87a"
+  },
+  scoreBarFill_low: {
+    backgroundColor: "#e07a6f"
   },
   fieldLabel: {
     color: "#405149",
