@@ -1,8 +1,8 @@
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useState } from "react";
 import type { ConversationMessage, FeedbackReport, ScoreCategory } from "@socialign/shared/types";
 import { assessPacing } from "@socialign/shared/pacing";
-import { PrimaryButton, ScoreBar } from "@/components/ui";
+import { BottomSheetModal, PrimaryButton, ScoreBar } from "@/components/ui";
 
 type CategoryKey = "goal" | "warmth" | "fluency" | "concision" | "fillerWords";
 
@@ -20,13 +20,21 @@ export function FeedbackView({
   onPickScenario: () => void;
 }) {
   const [modal, setModal] = useState<"tips" | "transcript" | "fillers" | "pacing" | null>(null);
+  const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState<CategoryKey>("goal");
   const pacing = assessPacing(feedback.pacingWpm ?? null);
   const categories: CategoryKey[] = ["goal", "warmth", "fluency", "concision"];
 
-  function openTips(category: CategoryKey) {
-    setActiveCategory(category);
-    setModal("tips");
+  function openSheet(type: "tips" | "transcript" | "fillers" | "pacing", category?: CategoryKey) {
+    if (category) {
+      setActiveCategory(category);
+    }
+    setModal(type);
+    setIsSheetOpen(true);
+  }
+
+  function closeSheet() {
+    setIsSheetOpen(false);
   }
 
   return (
@@ -38,9 +46,9 @@ export function FeedbackView({
           key={key}
           label={labelForCategory(key)}
           pacingLabel={key === "fluency" ? pacing.chipLabel : undefined}
-          onFillers={key === "concision" && feedback.fillerOccurrences.length ? () => setModal("fillers") : undefined}
-          onPacing={key === "fluency" ? () => setModal("pacing") : undefined}
-          onTips={() => openTips(key)}
+          onFillers={key === "concision" && feedback.fillerOccurrences.length ? () => openSheet("fillers") : undefined}
+          onPacing={key === "fluency" ? () => openSheet("pacing") : undefined}
+          onTips={() => openSheet("tips", key)}
         />
       ))}
 
@@ -59,62 +67,63 @@ export function FeedbackView({
       </View>
 
       <View style={styles.actions}>
-        <PrimaryButton variant="secondary" onPress={() => setModal("transcript")}>Transcript</PrimaryButton>
+        <PrimaryButton variant="secondary" onPress={() => openSheet("transcript")}>Transcript</PrimaryButton>
         <PrimaryButton variant="secondary" onPress={onPickScenario}>Pick scenario</PrimaryButton>
         <PrimaryButton onPress={onPracticeAgain}>Practice again</PrimaryButton>
       </View>
 
-      <Modal animationType="slide" transparent visible={modal !== null} onRequestClose={() => setModal(null)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => setModal(null)}>
-          <Pressable style={styles.modalPanel}>
-            {modal === "tips" ? (
-              <>
-                <Text style={styles.modalTitle}>{labelForCategory(activeCategory)} tips</Text>
-                {feedback.categories[activeCategory].tips.map((tip) => (
-                  <View key={`${tip.title}-${tip.example}`} style={styles.tipBlock}>
-                    <Text style={styles.tipTitle}>{tip.title ?? "Try this"}</Text>
-                    <Text style={styles.tipText}>{tip.suggestion}</Text>
-                    <Text style={styles.tipExample}>{tip.example}</Text>
-                  </View>
-                ))}
-              </>
-            ) : null}
+      <BottomSheetModal
+        panelStyle={styles.modalPanel}
+        visible={isSheetOpen}
+        onDismissed={() => setModal(null)}
+        onRequestClose={closeSheet}
+      >
+        {modal === "tips" ? (
+          <>
+            <Text style={styles.modalTitle}>{labelForCategory(activeCategory)} tips</Text>
+            {feedback.categories[activeCategory].tips.map((tip) => (
+              <View key={`${tip.title}-${tip.example}`} style={styles.tipBlock}>
+                <Text style={styles.tipTitle}>{tip.title ?? "Try this"}</Text>
+                <Text style={styles.tipText}>{tip.suggestion}</Text>
+                <Text style={styles.tipExample}>{tip.example}</Text>
+              </View>
+            ))}
+          </>
+        ) : null}
 
-            {modal === "transcript" ? (
-              <>
-                <Text style={styles.modalTitle}>Transcript</Text>
-                {history.map((message) => (
-                  <View key={message.id} style={styles.tipBlock}>
-                    <Text style={styles.tipTitle}>{message.speaker === "user" ? "You" : aiRole}</Text>
-                    <Text style={styles.tipText}>{message.text}</Text>
-                  </View>
-                ))}
-              </>
-            ) : null}
+        {modal === "transcript" ? (
+          <>
+            <Text style={styles.modalTitle}>Transcript</Text>
+            {history.map((message) => (
+              <View key={message.id} style={styles.tipBlock}>
+                <Text style={styles.tipTitle}>{message.speaker === "user" ? "You" : aiRole}</Text>
+                <Text style={styles.tipText}>{message.text}</Text>
+              </View>
+            ))}
+          </>
+        ) : null}
 
-            {modal === "fillers" ? (
-              <>
-                <Text style={styles.modalTitle}>Filler words</Text>
-                {feedback.fillerOccurrences.map((item, index) => (
-                  <Text key={`${item.filler}-${index}`} style={styles.tipText}>
-                    {item.before}<Text style={styles.filler}>{item.filler}</Text>{item.after}
-                  </Text>
-                ))}
-              </>
-            ) : null}
+        {modal === "fillers" ? (
+          <>
+            <Text style={styles.modalTitle}>Filler words</Text>
+            {feedback.fillerOccurrences.map((item, index) => (
+              <Text key={`${item.filler}-${index}`} style={styles.tipText}>
+                {item.before}<Text style={styles.filler}>{item.filler}</Text>{item.after}
+              </Text>
+            ))}
+          </>
+        ) : null}
 
-            {modal === "pacing" ? (
-              <>
-                <Text style={styles.modalTitle}>Pacing</Text>
-                <Text style={styles.tipText}>{pacing.detail}</Text>
-                {feedback.pacingWpm ? <Text style={styles.tipExample}>{Math.round(feedback.pacingWpm)} words per minute</Text> : null}
-              </>
-            ) : null}
+        {modal === "pacing" ? (
+          <>
+            <Text style={styles.modalTitle}>Pacing</Text>
+            <Text style={styles.tipText}>{pacing.detail}</Text>
+            {feedback.pacingWpm ? <Text style={styles.tipExample}>{Math.round(feedback.pacingWpm)} words per minute</Text> : null}
+          </>
+        ) : null}
 
-            <PrimaryButton style={styles.closeButton} onPress={() => setModal(null)}>Close</PrimaryButton>
-          </Pressable>
-        </Pressable>
-      </Modal>
+        <PrimaryButton style={styles.closeButton} onPress={closeSheet}>Close</PrimaryButton>
+      </BottomSheetModal>
     </ScrollView>
   );
 }
@@ -227,17 +236,8 @@ const styles = StyleSheet.create({
   actions: {
     gap: 10
   },
-  modalBackdrop: {
-    backgroundColor: "rgba(0,0,0,0.38)",
-    flex: 1,
-    justifyContent: "flex-end"
-  },
   modalPanel: {
-    backgroundColor: "#ffffff",
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
     gap: 14,
-    maxHeight: "78%",
     padding: 18
   },
   modalTitle: {

@@ -1,4 +1,15 @@
-import { Pressable, StyleSheet, Text, View, type PressableProps, type TextStyle, type ViewStyle } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import {
+  Animated,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type PressableProps,
+  type TextStyle,
+  type ViewStyle
+} from "react-native";
 import type React from "react";
 import type { Scenario } from "@socialign/shared/types";
 import { scoreTier } from "@socialign/shared/score";
@@ -447,5 +458,105 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "800",
     marginBottom: 6
+  }
+});
+
+const SHEET_SLIDE_DISTANCE = 320;
+
+export function BottomSheetModal({
+  visible,
+  onDismissed,
+  onRequestClose,
+  panelStyle,
+  children
+}: {
+  visible: boolean;
+  onDismissed?: () => void;
+  onRequestClose: () => void;
+  panelStyle?: ViewStyle;
+  children: React.ReactNode;
+}) {
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const panelTranslateY = useRef(new Animated.Value(SHEET_SLIDE_DISTANCE)).current;
+  const [mounted, setMounted] = useState(visible);
+
+  useEffect(() => {
+    if (visible) {
+      setMounted(true);
+      backdropOpacity.setValue(0);
+      panelTranslateY.setValue(SHEET_SLIDE_DISTANCE);
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 1,
+          duration: 160,
+          useNativeDriver: true
+        }),
+        Animated.timing(panelTranslateY, {
+          toValue: 0,
+          duration: 280,
+          useNativeDriver: true
+        })
+      ]).start();
+      return;
+    }
+
+    if (!mounted) {
+      return;
+    }
+
+    Animated.parallel([
+      Animated.timing(backdropOpacity, {
+        toValue: 0,
+        duration: 140,
+        useNativeDriver: true
+      }),
+      Animated.timing(panelTranslateY, {
+        toValue: SHEET_SLIDE_DISTANCE,
+        duration: 220,
+        useNativeDriver: true
+      })
+    ]).start(({ finished }) => {
+      if (finished) {
+        setMounted(false);
+        onDismissed?.();
+      }
+    });
+  }, [visible, mounted, backdropOpacity, onDismissed, panelTranslateY]);
+
+  if (!mounted) {
+    return null;
+  }
+
+  return (
+    <Modal animationType="none" transparent visible onRequestClose={onRequestClose}>
+      <View style={bottomSheetStyles.root}>
+        <Pressable accessibilityRole="button" style={bottomSheetStyles.backdropPressable} onPress={onRequestClose}>
+          <Animated.View pointerEvents="none" style={[bottomSheetStyles.backdrop, { opacity: backdropOpacity }]} />
+        </Pressable>
+        <Animated.View style={[bottomSheetStyles.panel, panelStyle, { transform: [{ translateY: panelTranslateY }] }]}>
+          {children}
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+}
+
+const bottomSheetStyles = StyleSheet.create({
+  root: {
+    flex: 1,
+    justifyContent: "flex-end"
+  },
+  backdropPressable: {
+    ...StyleSheet.absoluteFillObject
+  },
+  backdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(0,0,0,0.38)"
+  },
+  panel: {
+    backgroundColor: "#ffffff",
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    maxHeight: "78%"
   }
 });
