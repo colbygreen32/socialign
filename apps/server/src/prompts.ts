@@ -12,6 +12,7 @@ import {
   buildGoalTipsFromMissed,
   inferMissedGoalOutcomes,
   isGenericGoalNote,
+  isOverlySpecificBeginnerGoalTip,
   isUnfairFinalTurnGoalTip,
   isVagueGoalSuggestion,
   shouldRebuildGoalTips,
@@ -108,13 +109,15 @@ export function buildFeedbackPrompt(scenario: Scenario, history: ConversationMes
         "When goal scores below 10.0, the goal note MUST explain which part of the scenario goal outcome was missing, skipped, or only handled superficially — never write generic notes like 'some parts were left unfinished' or 'too surface-level' without saying exactly what outcome was missing. " +
         "Include at most 2 goal tips when goal is below 10.0. Each tip should describe one missing goal outcome in plain language tied to the transcript — not a hidden procedure or checklist step. Each goal tip must have title (short label for the missing outcome), suggestion (1-2 sentences explaining what part of the goal was not accomplished and why, referencing the transcript), and example (a specific line the user could have said to move toward that outcome in this scenario's setting). Use insteadOf only when the user partially attempted that outcome. Do not include general politeness, gratitude, warmth advice, or bonus behaviors unless the scenario goal explicitly requires them. " +
         "Never penalize the user for not responding after their final turn: if the transcript ends with the other person answering the user's last question, do not write goal tips that ask the user to confirm, agree, or react after that answer. If the user's last turn already asked where to go, when to start, or for the next step, treat that as initiating the closing outcome rather than a miss. " +
+        "This session allows only 3 user turns. Do not penalize the user for failing to follow up, react, or close a loop after their final turn when the other person had not yet answered that last question, or when the transcript ends right after the other person replies to the user's last ask. " +
+        "If the user is clearly a beginner and asked an open question like what to do first, do not deduct for failing to name a specific technical step they could not reasonably know yet. " +
         "warmth = context-appropriate warmth and connection for this scenario, not maximum friendliness in every case. " +
         "When warmth scores below 10.0, the warmth note MUST explain what tone this specific scenario called for based on the roles, setting, and goal, and what warmth element was missing from the user's delivery — never write generic notes like 'tone could better match what this scenario called for' without naming the expected tone and the gap. " +
         "Include 1-3 warmth tips when warmth is below 10.0. Each warmth tip should state what tone the scenario called for, what was missing, and example (a line that would better match that tone in this setting). " +
         "Only criticize stacked softeners or hedges when the quoted user line clearly contains two or more distinct hedges (for example both 'I was wondering' and 'could you', or 'maybe' plus 'sort of') — one polite phrase such as 'I could use your help' is not stacking. " +
         "fluency = smooth, clear delivery that is easy to follow and well-paced. " +
         "When fluency scores below 10.0, include 1-3 fluency tips. Every fluency tip MUST include insteadOf (exact quote from a user turn), suggestion (1-2 sentences explaining precisely WHY that quoted phrase was unclear, hard to follow, rambling, vague, or awkward — name the specific problem such as buried main point, run-on wording, vague referent, or filler interrupting the sentence; never write generic advice like 'use clearer phrasing' without citing the phrase and the reason), and example (a clearer rewrite for that same moment that keeps the user's full intent — never return a single discourse word like 'Yeah' or 'Okay' alone when the quoted phrase was longer). " +
-        "Fluency examples must fit the transcript context: if the other person already offered immediate availability, do not suggest asking them to look at something right now; instead confirm timing or refine when works. Do not call a line filler-heavy unless obvious fillers (um, uh, like, you know) are present or the setup is clearly indirect. " +
+        "Fluency examples must fit the transcript context: if the other person already offered immediate availability, do not suggest asking them to look at something right now; instead confirm timing or refine when works. Do not call a line filler-heavy unless obvious fillers (um, uh, like, you know) are present or the setup is clearly indirect. Never mention recording, microphones, or the app stopping speech in fluency notes or tips. " +
         "The fluency note must reference a concrete clarity issue from the transcript. Do not write generic fluency notes such as 'clearer phrasing would help' unless you also name what was unclear. " +
         "concision = right-sized responses without unnecessary words, repetition, over-explaining, or filler/disfluency language; this is separate from goal completion. Concision is adjusted separately by filler count after scoring. " +
         "fillerWords = coaching notes and tips for detected filler/disfluency; these are merged into concision for the user-facing score. " +
@@ -714,6 +717,7 @@ function normalizeGoalTips(tips: unknown, scenario: Scenario, history: Conversat
     .filter((tip) => Boolean(tip.suggestion) && Boolean(tip.example))
     .filter((tip) => !isWarmthCriterion(tip.title ?? tip.suggestion))
     .filter((tip) => !isUnfairFinalTurnGoalTip(tip, history))
+    .filter((tip) => !isOverlySpecificBeginnerGoalTip(tip, history))
     .filter((tip) => Boolean(tip.title) || Boolean(tip.insteadOf) || !isVagueGoalSuggestion(tip.suggestion, scenario))
     .slice(0, 2);
 }
@@ -829,7 +833,8 @@ function isVagueFluencySuggestion(suggestion: string, insteadOf?: string) {
   return (
     /^(use |try |be |need |work on |aim for )?(clearer|more clear|better) phrasing/i.test(trimmed) ||
     /^your phrasing (could|should) be clearer/i.test(trimmed) ||
-    (/clearer phrasing/i.test(trimmed) && trimmed.length < 90)
+    (/clearer phrasing/i.test(trimmed) && trimmed.length < 90) ||
+    /\brecorder\b/i.test(trimmed)
   );
 }
 

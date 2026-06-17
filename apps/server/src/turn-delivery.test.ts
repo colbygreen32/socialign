@@ -58,6 +58,21 @@ describe("turn delivery detection", () => {
     expect(result.category.score).toBeLessThanOrEqual(7.7);
     expect(result.category.note).toMatch(/cut short|mid-thought/i);
     expect(result.category.tips[0]?.insteadOf).toBe("Mostly just want them fitted at the ankles.");
-    expect(result.category.tips[0]?.example).toContain("next week");
+    expect(result.category.tips[0]?.example).not.toMatch(/ankles, and I need them ready before the event/i);
+    expect(result.category.tips[0]?.suggestion).not.toMatch(/recorder/i);
+  });
+
+  it("ignores one-word recording glitches and complete short closing turns", () => {
+    const history: ConversationMessage[] = [
+      { id: "1", speaker: "ai", text: "Great — start centering the clay and let me know if you get stuck." },
+      {
+        id: "2",
+        speaker: "user",
+        text: "That sounds great. I'm excited to get started. Let's do it.",
+        speechActiveMs: 2939
+      }
+    ];
+
+    expect(detectAbruptUserTurns(history)).toEqual([]);
   });
 });

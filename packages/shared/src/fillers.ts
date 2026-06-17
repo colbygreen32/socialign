@@ -110,7 +110,7 @@ export function isKindOfFillerUsage(text: string, start: number) {
     return false;
   }
 
-  if (["was", "were", "is", "am", "are", "it's", "that's", "i", "we", "he", "she", "they"].includes(prevWord)) {
+  if (["was", "were", "is", "am", "are", "been", "it's", "that's", "i", "we", "he", "she", "they"].includes(prevWord)) {
     return true;
   }
 

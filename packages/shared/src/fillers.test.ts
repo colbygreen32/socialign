@@ -34,6 +34,7 @@ describe("context-aware filler detection", () => {
     expect(countFillerTerms("I kind of think we should start with the basics.")).toEqual(["kind of"]);
     expect(countFillerTerms("It is sort of like a tasting menu.")).toEqual(["sort of"]);
     expect(countFillerTerms("He kind of brought it all together.")).toEqual(["kind of"]);
+    expect(countFillerTerms("I have been kind of considering auditioning.")).toEqual(["kind of"]);
   });
 
   it("flags trailing discourse yeah but not opening yeah", () => {

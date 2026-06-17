@@ -4,6 +4,7 @@ import {
   buildGoalTipsFromMissed,
   explainMissedOutcome,
   inferMissedGoalOutcomes,
+  isOverlySpecificBeginnerGoalTip,
   isUnfairFinalTurnGoalTip,
   isWarmthCriterion,
   shouldRebuildGoalTips
@@ -252,6 +253,59 @@ describe("goal tip structure", () => {
           insteadOf:
             "That sounds great, thank you for the information. I'm ready to get started. Where should I go and when are we starting?",
           example: "Got it—I’ll head to the prep table with the green cutting boards and wait for the first instruction."
+        },
+        history
+      )
+    ).toBe(true);
+  });
+
+  it("drops follow-up goal tips when the session ends after the ai replies to the user's last ask", () => {
+    const history = [
+      { id: "1", speaker: "ai" as const, text: "Welcome in. Checking in this evening?" },
+      { id: "2", speaker: "user" as const, text: "Hi, I'm checking in under Green." },
+      {
+        id: "3",
+        speaker: "ai" as const,
+        text: "I have your reservation here. Do you want a casual dinner spot or something nicer?"
+      },
+      {
+        id: "4",
+        speaker: "user" as const,
+        text: "Do you have one local dinner recommendation for my family?"
+      },
+      {
+        id: "5",
+        speaker: "ai" as const,
+        text: "Absolutely — are you hoping for something casual or a sit-down dinner?"
+      }
+    ];
+
+    expect(
+      isUnfairFinalTurnGoalTip(
+        {
+          title: "Close the dinner recommendation loop",
+          suggestion:
+            "You asked for a recommendation, which is good, but the transcript ends before you follow up on their answer.",
+          example: "That sounds great — what would you recommend if we want something family-friendly?"
+        },
+        history
+      )
+    ).toBe(true);
+  });
+
+  it("drops overly specific goal tips for beginners who asked what to do first", () => {
+    const history = [
+      { id: "1", speaker: "user" as const, text: "I'm new to the wheel. What should I do first?" },
+      { id: "2", speaker: "ai" as const, text: "Welcome — grab some clay and I'll walk you through centering." }
+    ];
+
+    expect(
+      isOverlySpecificBeginnerGoalTip(
+        {
+          title: "Ask about one specific step",
+          suggestion:
+            "You asked generally what to do first, but naming a step like centering would have made your request more targeted.",
+          example: "Could you help me with centering the clay?"
         },
         history
       )

@@ -170,6 +170,11 @@ export function isUnfairFinalTurnGoalTip(tip: CategoryTip, history: Conversation
     ) ||
     /you could have confirmed/i.test(suggestion) ||
     /before starting.{0,40}confirm/i.test(suggestion) ||
+    /follow up on their answer/i.test(suggestion) ||
+    /close the .{0,24} loop/i.test(suggestion) ||
+    /react to their answer/i.test(suggestion) ||
+    /transcript ends before you follow up/i.test(suggestion) ||
+    /narrowing question would complete/i.test(suggestion) ||
     (/confirm/i.test(title) && /after|answered|before starting|fully aligned/i.test(suggestion));
 
   if (!expectsPostAnswerAction) {
@@ -181,7 +186,54 @@ export function isUnfairFinalTurnGoalTip(tip: CategoryTip, history: Conversation
     Boolean(insteadOf) &&
     lastUser.text.toLowerCase().includes((insteadOf ?? "").trim().toLowerCase().slice(0, 24));
 
-  return lastUserTurnSeeksSetupOrTiming(lastUser.text) || quotedLastTurn;
+  const asksForImpossibleFinalFollowUp =
+    /follow up on their answer|transcript ends before you follow up|close the .{0,24} loop|react to their answer|narrowing question would complete/i.test(
+      suggestion
+    );
+
+  return (
+    lastUserTurnSeeksSetupOrTiming(lastUser.text) ||
+    quotedLastTurn ||
+    asksForImpossibleFinalFollowUp
+  );
+}
+
+export function userPresentedAsBeginner(history: ConversationMessage[]) {
+  const userText = history
+    .filter((message) => message.speaker === "user")
+    .map((message) => message.text)
+    .join(" ");
+
+  return /\b(new|beginner|first time|never done|never tried|just starting|learning|don't know much|do not know much)\b/i.test(
+    userText
+  );
+}
+
+export function isOverlySpecificBeginnerGoalTip(tip: CategoryTip, history: ConversationMessage[]) {
+  if (!userPresentedAsBeginner(history)) {
+    return false;
+  }
+
+  const userText = history
+    .filter((message) => message.speaker === "user")
+    .map((message) => message.text.toLowerCase())
+    .join(" ");
+
+  const askedOpenHelp =
+    /\bwhat should i\b/.test(userText) ||
+    /\bwhere should i\b/.test(userText) ||
+    /\bhow do i\b/.test(userText) ||
+    /\bwhat do i do\b/.test(userText) ||
+    /\bget started\b/.test(userText) ||
+    /\bhelp me\b/.test(userText) ||
+    /\bwhat to do first\b/.test(userText);
+
+  if (!askedOpenHelp) {
+    return false;
+  }
+
+  const combined = `${tip.title ?? ""} ${tip.suggestion ?? ""}`.toLowerCase();
+  return /specific step|naming a step|more targeted|one part of the|name a step|one pottery step/i.test(combined);
 }
 
 export function inferMissedGoalOutcomes(scenario: Scenario, history: ConversationMessage[]) {

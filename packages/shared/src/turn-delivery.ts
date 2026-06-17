@@ -1,9 +1,11 @@
 import type { ConversationMessage } from "./types";
+import { buildClearerAlternative } from "./fluency-tips";
 import { countWords, wpmFromWordsAndMs } from "./pacing";
 
 const LIKELY_CUTOFF_MAX_ACTIVE_MS = 3000;
 const LIKELY_CUTOFF_MIN_WPM = 200;
 const LIKELY_CUTOFF_MAX_WORDS = 12;
+const MIN_SPEECH_ACTIVE_MS = 500;
 
 const ABRUPT_TURN_DEDUCTION = 0.7;
 const MAX_ABRUPT_TURN_DEDUCTION = 1.4;
@@ -42,6 +44,29 @@ function answersMultipleParts(userText: string, aiText: string) {
   return userText.split(/\s+/).filter(Boolean).length >= 12;
 }
 
+function isCompleteShortUtterance(text: string) {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.includes("…") || trimmed.includes("...")) {
+    return false;
+  }
+
+  if (!/[.!?]$/.test(trimmed)) {
+    return false;
+  }
+
+  return trimmed.split(/\s+/).filter(Boolean).length >= 4;
+}
+
+function isPartialReplyToPriorAi(message: ConversationMessage, history: ConversationMessage[], index: number) {
+  const priorAi = [...history.slice(0, index)].reverse().find((entry) => entry.speaker === "ai");
+  if (!priorAi) {
+    return false;
+  }
+
+  const wordCount = countWords(message.text);
+  return wordCount <= 10 && aiAskedMultipleParts(priorAi.text) && !answersMultipleParts(message.text, priorAi.text);
+}
+
 export function detectAbruptUserTurns(history: ConversationMessage[]) {
   const abrupt: AbruptTurn[] = [];
 
@@ -52,7 +77,7 @@ export function detectAbruptUserTurns(history: ConversationMessage[]) {
     }
 
     const speechActiveMs = message.speechActiveMs;
-    if (!speechActiveMs || speechActiveMs <= 0) {
+    if (!speechActiveMs || speechActiveMs < MIN_SPEECH_ACTIVE_MS) {
       continue;
     }
 
@@ -67,6 +92,10 @@ export function detectAbruptUserTurns(history: ConversationMessage[]) {
       wordCount <= LIKELY_CUTOFF_MAX_WORDS &&
       wpm >= LIKELY_CUTOFF_MIN_WPM
     ) {
+      if (isCompleteShortUtterance(message.text) && !isPartialReplyToPriorAi(message, history, index)) {
+        continue;
+      }
+
       abrupt.push({
         text: message.text,
         speechActiveMs,
@@ -112,7 +141,7 @@ export function abruptTurnFluencyNote(turns: AbruptTurn[]) {
   const seconds = (first.speechActiveMs / 1000).toFixed(1);
 
   if (first.reason === "likely_cutoff") {
-    return `At least one turn ended after only ${seconds}s of active speech, which often means the recorder stopped during a brief pause and your answer may have been cut short in the transcript.`;
+    return `At least one turn ended after only ${seconds}s of active speech and may have been cut short mid-thought.`;
   }
 
   return "At least one turn answered only part of a multi-part question, which made that exchange feel clipped.";
@@ -122,27 +151,18 @@ export function abruptTurnFluencyTip(turn: AbruptTurn, history: ConversationMess
   const turnIndex = history.findIndex((message) => message.speaker === "user" && message.text === turn.text);
   const priorAi = turnIndex >= 0 ? [...history.slice(0, turnIndex)].reverse().find((entry) => entry.speaker === "ai") : undefined;
 
-  if (turn.reason === "likely_cutoff" && priorAi && aiAskedMultipleParts(priorAi.text) && !answersTiming(turn.text)) {
-    return {
-      suggestion:
-        "This turn stopped after a very short burst of speech, so the transcript may be missing the rest of your answer. Try to cover each part of the question before pausing.",
-      insteadOf: turn.text,
-      example: "Mostly at the ankles, and the company event is next week."
-    };
-  }
-
   if (turn.reason === "likely_cutoff") {
     return {
       suggestion:
-        "This turn ended after only a brief burst of speech, which often means the recorder stopped while you were still forming your answer.",
+        "This turn stopped after a very short burst of speech, so your full answer may not have come through. Try to finish the thought in one smooth line.",
       insteadOf: turn.text,
-      example: "Mostly at the ankles, and I need them ready before the event next week."
+      example: buildClearerAlternative(turn.text)
     };
   }
 
   return {
     suggestion: "The other person asked about more than one thing, but this turn only addressed part of it.",
     insteadOf: turn.text,
-    example: "Mostly at the ankles, and the company event is next week."
+    example: buildClearerAlternative(turn.text)
   };
 }

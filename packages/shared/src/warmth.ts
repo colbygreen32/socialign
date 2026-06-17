@@ -85,7 +85,7 @@ export function warmthProfileForScenario(scenario: Scenario): WarmthProfile {
     return WARMTH_BY_SCENARIO["coworker-favor"];
   }
 
-  if (/driver|uber|ride|passenger/.test(combined)) {
+  if (/driver|uber|\brideshare\b|\bpassenger\b/.test(combined)) {
     return WARMTH_BY_SCENARIO["uber-small-talk"];
   }
 
@@ -194,7 +194,7 @@ export function inferWarmthGaps(scenario: Scenario, history: ConversationMessage
     if (!hasGratitude(userText)) {
       gaps.push("a note of appreciation for their help");
     }
-  } else if (scenario.id === "uber-small-talk" || /driver|passenger/.test(combined)) {
+  } else if (scenario.id === "uber-small-talk" || /\bdriver\b|\bpassenger\b|\brideshare\b|\buber\b/.test(combined)) {
     if (!hasRapport(userText)) {
       gaps.push("relaxed interest in their day or experience");
     }
