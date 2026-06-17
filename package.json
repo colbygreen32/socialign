@@ -26,6 +26,8 @@
     "setup:cognito:auto-confirm": "AWS_PROFILE=socialign tsx scripts/setup-cognito-auto-confirm.ts",
     "setup:cognito:federation": "tsx scripts/setup-cognito-federation.ts",
     "setup:scenario-s3-iam": "AWS_PROFILE=socialign tsx scripts/setup-scenario-s3-iam.ts",
+    "setup:lightsail-platform": "tsx scripts/setup-lightsail-platform.ts",
+    "deploy:lightsail": "bash scripts/deploy-lightsail-socialign.sh",
     "create:user": "tsx scripts/create-user.ts",
     "test": "npm --workspaces --if-present run test",
     "typecheck": "npm --workspaces --if-present run typecheck",

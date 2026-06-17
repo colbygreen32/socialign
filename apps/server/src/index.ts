@@ -38,6 +38,11 @@ const port = Number(process.env.PORT ?? 8787);
 
 app.set("trust proxy", true);
 app.use(express.json({ limit: "1mb" }));
+
+app.get("/health", (_req, res) => {
+  res.json({ ok: true, service: "socialign" });
+});
+
 app.use("/api", requireAuth);
 
 app.get("/api/me", async (req, res) => {

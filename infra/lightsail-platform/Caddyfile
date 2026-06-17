@@ -1,0 +1,12 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$SOCIALIGN_API_DOMAIN} {
+	reverse_proxy socialign:8787
+}
+
+# Keep IP/HTTP access until DNS is fully propagated.
+:80 {
+	reverse_proxy socialign:8787
+}

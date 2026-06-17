@@ -1,0 +1,16 @@
+{
+  "awsProfile": "personal",
+  "awsAccountId": "572375283375",
+  "region": "us-east-1",
+  "availabilityZone": "us-east-1a",
+  "instanceName": "shared-app-platform",
+  "staticIpName": "shared-app-platform-ip",
+  "keyPairName": "edge-app-platform",
+  "bundleId": "nano_2_0",
+  "blueprintId": "ubuntu_22_04",
+  "platformPath": "/opt/edge-app-platform",
+  "ecrRepository": "edge-app-platform/socialign-server",
+  "githubDeployRoleName": "github-edge-app-platform-deploy",
+  "githubRepository": "colbygreen32/socialign",
+  "socialignApiDomain": "api.socialign.app"
+}

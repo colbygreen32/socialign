@@ -1,0 +1,43 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SOCIALIGN_API_DOMAIN: ${SOCIALIGN_API_DOMAIN:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      socialign:
+        condition: service_healthy
+
+  socialign:
+    image: ${SOCIALIGN_IMAGE:?Set SOCIALIGN_IMAGE to an ECR image URI}
+    restart: unless-stopped
+    env_file:
+      - ./apps/socialign.env
+    expose:
+      - "8787"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8787/health >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+
+  # trackd:
+  #   image: ${TRACKD_IMAGE:?}
+  #   restart: unless-stopped
+  #   env_file:
+  #     - ./apps/trackd.env
+  #   expose:
+  #     - "3000"
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,97 @@
+name: Deploy Socialign API
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/server/**"
+      - "packages/shared/**"
+      - "infra/lightsail-platform/**"
+      - "Dockerfile"
+      - "package.json"
+      - "package-lock.json"
+      - "patches/**"
+      - ".github/workflows/deploy-socialign-api.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-socialign-api
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      AWS_REGION: us-east-1
+      ECR_REPOSITORY: edge-app-platform/socialign-server
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          IMAGE_URI="${ECR_REGISTRY}/${ECR_REPOSITORY}"
+          docker build --platform linux/amd64 -t "${IMAGE_URI}:${IMAGE_TAG}" -t "${IMAGE_URI}:latest" .
+          docker push "${IMAGE_URI}:${IMAGE_TAG}"
+          docker push "${IMAGE_URI}:latest"
+          echo "IMAGE_URI=${IMAGE_URI}:${IMAGE_TAG}" >> "$GITHUB_ENV"
+
+      - name: Install SSH key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.LIGHTSAIL_SSH_PRIVATE_KEY }}
+          LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/lightsail
+          chmod 600 ~/.ssh/lightsail
+          ssh-keyscan -H "$LIGHTSAIL_HOST" >> ~/.ssh/known_hosts
+
+      - name: Sync platform files
+        env:
+          LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+        run: |
+          rsync -avz -e "ssh -i ~/.ssh/lightsail" \
+            infra/lightsail-platform/ \
+            "ubuntu@${LIGHTSAIL_HOST}:/opt/edge-app-platform/"
+
+      - name: Deploy containers
+        env:
+          LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+          SOCIALIGN_PRODUCTION_ENV: ${{ secrets.SOCIALIGN_PRODUCTION_ENV }}
+          SOCIALIGN_API_DOMAIN: ${{ vars.SOCIALIGN_API_DOMAIN }}
+          ACME_EMAIL: ${{ vars.ACME_EMAIL }}
+        run: |
+          ECR_REGISTRY="${IMAGE_URI%%/*}"
+          ECR_PASSWORD="$(aws ecr get-login-password --region "$AWS_REGION")"
+          ssh -i ~/.ssh/lightsail "ubuntu@${LIGHTSAIL_HOST}" "mkdir -p /opt/edge-app-platform/apps"
+          printf '%s' "$SOCIALIGN_PRODUCTION_ENV" | ssh -i ~/.ssh/lightsail "ubuntu@${LIGHTSAIL_HOST}" \
+            "cat > /opt/edge-app-platform/apps/socialign.env && chmod 600 /opt/edge-app-platform/apps/socialign.env"
+          ssh -i ~/.ssh/lightsail "ubuntu@${LIGHTSAIL_HOST}" bash -lc "
+            set -euo pipefail
+            echo '${ECR_PASSWORD}' | docker login --username AWS --password-stdin '${ECR_REGISTRY}'
+            cd /opt/edge-app-platform
+            export SOCIALIGN_IMAGE='${IMAGE_URI}'
+            export SOCIALIGN_API_DOMAIN='${SOCIALIGN_API_DOMAIN:-}'
+            export ACME_EMAIL='${ACME_EMAIL:-}'
+            docker compose pull socialign
+            docker compose up -d
+            docker compose ps
+            docker image prune -f
+          "
