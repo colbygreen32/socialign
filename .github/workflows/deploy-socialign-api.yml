@@ -67,7 +67,7 @@ jobs:
         env:
           LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
         run: |
-          rsync -avz -e "ssh -i ~/.ssh/lightsail" \
+          rsync -avz --exclude '.ssh' -e "ssh -i ~/.ssh/lightsail" \
             infra/lightsail-platform/ \
             "ubuntu@${LIGHTSAIL_HOST}:/opt/edge-app-platform/"
 
@@ -83,15 +83,12 @@ jobs:
           ssh -i ~/.ssh/lightsail "ubuntu@${LIGHTSAIL_HOST}" "mkdir -p /opt/edge-app-platform/apps"
           printf '%s' "$SOCIALIGN_PRODUCTION_ENV" | ssh -i ~/.ssh/lightsail "ubuntu@${LIGHTSAIL_HOST}" \
             "cat > /opt/edge-app-platform/apps/socialign.env && chmod 600 /opt/edge-app-platform/apps/socialign.env"
-          ssh -i ~/.ssh/lightsail "ubuntu@${LIGHTSAIL_HOST}" bash -lc "
-            set -euo pipefail
-            echo '${ECR_PASSWORD}' | docker login --username AWS --password-stdin '${ECR_REGISTRY}'
-            cd /opt/edge-app-platform
-            export SOCIALIGN_IMAGE='${IMAGE_URI}'
-            export SOCIALIGN_API_DOMAIN='${SOCIALIGN_API_DOMAIN:-}'
-            export ACME_EMAIL='${ACME_EMAIL:-}'
-            docker compose pull socialign
-            docker compose up -d
-            docker compose ps
-            docker image prune -f
-          "
+          ssh -i ~/.ssh/lightsail "ubuntu@${LIGHTSAIL_HOST}" \
+            "set -eu
+          echo '$ECR_PASSWORD' | sudo docker login --username AWS --password-stdin '$ECR_REGISTRY'
+          cd /opt/edge-app-platform
+          printf 'SOCIALIGN_IMAGE=%s\nSOCIALIGN_API_DOMAIN=%s\nACME_EMAIL=%s\n' '$IMAGE_URI' '$SOCIALIGN_API_DOMAIN' '$ACME_EMAIL' > .env
+          sudo docker compose --env-file .env pull socialign
+          sudo docker compose --env-file .env up -d
+          sudo docker compose --env-file .env ps
+          sudo docker image prune -f"
