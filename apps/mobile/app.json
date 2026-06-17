@@ -11,7 +11,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.socialign.app",
-      "buildNumber": "1",
+      "buildNumber": "2",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Socialign records your practice responses so the AI can reply and score the conversation.",
         "ITSAppUsesNonExemptEncryption": false
