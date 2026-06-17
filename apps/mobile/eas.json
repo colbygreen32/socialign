@@ -9,6 +9,22 @@
       "ios": {
         "simulator": false
       }
+    },
+    "production": {
+      "ios": {
+        "simulator": false,
+        "buildConfiguration": "Release",
+        "credentialsSource": "remote"
+      }
+    }
+  },
+  "submit": {
+    "production": {
+      "ios": {
+        "appleId": "colbygreen32@icloud.com",
+        "appleTeamId": "P3SKVLNVW2",
+        "ascAppId": "6781240088"
+      }
     }
   }
 }

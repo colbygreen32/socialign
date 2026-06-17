@@ -9,6 +9,13 @@
     "start:device": "expo run:ios --device 00008110-00016D301A91401E",
     "ios": "expo run:ios",
     "build:dev:ios": "eas build --platform ios --profile development",
+    "build:ios:production": "eas build --platform ios --profile production",
+    "build:ios:local": "cd ios && bundle exec fastlane build_release_ipa",
+    "submit:ios": "eas submit --platform ios --profile production --latest --non-interactive",
+    "submit:testflight": "cd ios && bundle exec fastlane submit_testflight",
+    "release:testflight": "npm run build:ios:local && TESTFLIGHT_RELEASE_NOTES='Socialign TestFlight build' npm run submit:testflight",
+    "asc:info": "cd ios && bundle exec fastlane asc_app_info",
+    "asc:ensure": "cd ios && bundle exec fastlane ensure_asc_app",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

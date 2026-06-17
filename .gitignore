@@ -6,3 +6,8 @@ npm-debug.log*
 .mongo-data
 .tmp-scenario-images
 infra/lambda/*.zip
+apps/mobile/ios/fastlane/.env
+apps/mobile/ios/fastlane/AuthKey_*.p8
+apps/mobile/ios/fastlane/profiles/
+apps/mobile/ios/vendor/bundle
+apps/mobile/*.ipa
