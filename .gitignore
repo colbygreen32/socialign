@@ -14,5 +14,7 @@ infra/socialign-app-domain-register.json
 apps/mobile/ios/fastlane/.env
 apps/mobile/ios/fastlane/AuthKey_*.p8
 apps/mobile/ios/fastlane/profiles/
+apps/mobile/ios/fastlane/report.xml
 apps/mobile/ios/vendor/bundle
 apps/mobile/*.ipa
+apps/mobile/*.dSYM.zip
