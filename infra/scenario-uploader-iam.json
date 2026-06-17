@@ -1,0 +1,17 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ScenarioAssets",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:HeadObject",
+        "s3:CopyObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:aws:s3:::socialign-assets-142517506420/scenarios/*"
+    }
+  ]
+}

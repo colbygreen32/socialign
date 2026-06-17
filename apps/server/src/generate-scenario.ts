@@ -4,11 +4,14 @@ import { syncVoicesFromElevenLabs } from "./elevenlabs-sync";
 import { listVoicesExcluding } from "./voice-profiles";
 import { voicePersonalitySummary } from "./voice-labels";
 import { uploadScenarioImage } from "./s3";
+import { synthesizeAndStoreOpeningAudio } from "./opening-audio";
 
 const ttsModelId = "eleven_flash_v2_5";
 export const scenarioImageWidth = 472;
 export const scenarioImageHeight = 1024;
 export const scenarioImageAspectRatio = "9:19.5";
+export const scenarioImageFraming =
+  "Environmental portrait with a wide, zoomed-out camera: three-quarter to knee-up framing. The person should take up roughly 40-50% of the frame height, centered with generous headroom and plenty of visible setting above, beside, and behind them. Never a tight bust, chest-up, or face close-up.";
 
 export interface GenerateScenarioOptions {
   themeHint?: string;
@@ -69,6 +72,12 @@ export async function generateScenario(
   const id = createScenarioId(draft.title);
   const imageBuffer = await generateScenarioImage(draft.imagePrompt, draft.aiRole);
   const imageUrl = await uploadScenarioImage(id, imageBuffer);
+  const openingAudio = await synthesizeAndStoreOpeningAudio({
+    id,
+    openingLine: draft.openingLine,
+    voiceId: selectedVoice.id,
+    ttsModelId
+  });
 
   return {
     id,
@@ -82,7 +91,9 @@ export async function generateScenario(
     aiRole: draft.aiRole,
     setting: draft.setting,
     goal: draft.goal,
-    openingLine: draft.openingLine
+    openingLine: draft.openingLine,
+    openingAudioUrl: openingAudio.openingAudioUrl,
+    openingWordTimings: openingAudio.openingWordTimings
   };
 }
 
@@ -153,7 +164,8 @@ function buildGenerationSystemPrompt() {
     "Write goal as 1-3 sentences describing the outcome the user should achieve — not a hidden checklist. Cover what to accomplish, not politeness or warmth (those are scored separately).",
     "openingLine must sound natural when spoken aloud by aiRole and must match aiRole's perspective.",
     "imagePrompt must describe a photorealistic vertical portrait of ONLY the aiRole character in their environment.",
-    "The portrait must be taller than wide (9:19.5 aspect ratio), like the existing Socialign scenario art: one person facing camera, chest-up or waist-up, environment visible around them, no text, no logos, no extra people.",
+    `The portrait must be taller than wide (${scenarioImageAspectRatio} aspect ratio), like the existing Socialign scenario art: one person facing camera, ${scenarioImageFraming.toLowerCase()}, no text, no logos, no extra people.`,
+    "In imagePrompt, describe a wide environmental portrait with specific background and setting details; the person should feel noticeably smaller in frame with the location clearly readable.",
     'Good example: userRole "Customer", aiRole "Store associate", openingLine "Hi, welcome in—how can I help you today?"',
     'Bad example: userRole "Customer", aiRole "Store associate", openingLine "Hi, I bought this and want to return it" (that is the customer speaking, not the associate).'
   ].join(" ");
@@ -318,9 +330,9 @@ export function buildScenarioImagePrompt(imagePrompt: string, aiRole: string) {
   return [
     imagePrompt,
     `Portrait subject is the ${aiRole} only.`,
-    "Vertical portrait composition with a 9:19.5 aspect ratio (taller than wide).",
-    "Photorealistic conversational portrait of exactly one person facing the camera, chest-up, in a setting that matches the scenario.",
-    "Match the look of existing Socialign scenario art: natural lighting, realistic skin tones, soft background context, no text, no logos, no watermark, no extra people."
+    `Vertical portrait composition with a ${scenarioImageAspectRatio} aspect ratio (taller than wide).`,
+    `Photorealistic conversational portrait of exactly one person facing the camera in a setting that matches the scenario. ${scenarioImageFraming}`,
+    "Match the look of existing Socialign scenario art: natural lighting, realistic skin tones, a wide readable background with the setting as prominent as the person, no text, no logos, no watermark, no extra people."
   ].join(" ");
 }
 

@@ -47,7 +47,6 @@ export function FeedbackIssueReportModal({
   const [comment, setComment] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
   const targetLabel = labelForFeedbackIssueTarget(target);
 
   useEffect(() => {
@@ -73,7 +72,7 @@ export function FeedbackIssueReportModal({
 
     try {
       await submitFeedbackIssue({ conversationId, target, comment: trimmed });
-      setSubmitted(true);
+      onClose();
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "Could not send your feedback.");
     } finally {
@@ -106,38 +105,27 @@ export function FeedbackIssueReportModal({
           </button>
         </header>
 
-        {submitted ? (
-          <div className="feedback-issue-success">
-            <p>Thanks — we saved your note about {targetLabel.toLowerCase()}.</p>
-            <button className="primary-action" type="button" onClick={onClose}>
-              Done
-            </button>
-          </div>
-        ) : (
-          <>
-            <p className="feedback-issue-target">About: {targetLabel}</p>
-            <label className="feedback-issue-field">
-              <span>What seems off about this feedback?</span>
-              <textarea
-                autoFocus
-                disabled={submitting}
-                placeholder="For example: this tip doesn't match what I said, or the score feels too harsh."
-                rows={5}
-                value={comment}
-                onChange={(event) => setComment(event.target.value)}
-              />
-            </label>
-            {error ? <p className="feedback-issue-error">{error}</p> : null}
-            <div className="feedback-issue-actions">
-              <button className="primary-action secondary" disabled={submitting} type="button" onClick={onClose}>
-                Cancel
-              </button>
-              <button className="primary-action" disabled={submitting} type="button" onClick={() => void handleSubmit()}>
-                {submitting ? "Sending..." : "Send feedback"}
-              </button>
-            </div>
-          </>
-        )}
+        <p className="feedback-issue-target">About: {targetLabel}</p>
+        <label className="feedback-issue-field">
+          <span>What seems off about this feedback?</span>
+          <textarea
+            autoFocus
+            disabled={submitting}
+            placeholder="For example: this tip doesn't match what I said, or the score feels too harsh."
+            rows={5}
+            value={comment}
+            onChange={(event) => setComment(event.target.value)}
+          />
+        </label>
+        {error ? <p className="feedback-issue-error">{error}</p> : null}
+        <div className="feedback-issue-actions">
+          <button className="primary-action secondary" disabled={submitting} type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="primary-action" disabled={submitting} type="button" onClick={() => void handleSubmit()}>
+            {submitting ? "Sending..." : "Send feedback"}
+          </button>
+        </div>
       </div>
     </div>
   );

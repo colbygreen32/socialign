@@ -154,7 +154,6 @@ export default function ScenarioScreen() {
   const [completedUserTurns, setCompletedUserTurns] = useState(0);
   const [revealedWordCounts, setRevealedWordCounts] = useState<Record<string, number>>({});
   const [error, setError] = useState("");
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [scenarioLoading, setScenarioLoading] = useState(true);
   const [sessionStarted, setSessionStarted] = useState(false);
   const [hidePreviousResults, setHidePreviousResults] = useState(false);
@@ -241,14 +240,6 @@ export default function ScenarioScreen() {
   useEffect(() => {
     historyRef.current = history;
   }, [history]);
-
-  useEffect(() => {
-    if (sessionState !== "recording") {
-      return;
-    }
-    const intervalId = setInterval(() => setElapsedSeconds((seconds) => seconds + 1), 1000);
-    return () => clearInterval(intervalId);
-  }, [sessionState]);
 
   useEffect(() => {
     return () => {
@@ -377,7 +368,6 @@ export default function ScenarioScreen() {
     setCompletedUserTurns(0);
     setRevealedWordCounts({});
     setFeedback(null);
-    setElapsedSeconds(0);
     setError("");
     autoEndingTurnRef.current = false;
     hasDetectedSpeechRef.current = false;
@@ -418,7 +408,6 @@ export default function ScenarioScreen() {
     setCompletedUserTurns(0);
     setRevealedWordCounts({});
     setFeedback(null);
-    setElapsedSeconds(0);
     setError("");
     setSessionState("starting");
 
@@ -435,7 +424,14 @@ export default function ScenarioScreen() {
       conversationIdRef.current = opening.conversationId;
       const openingMessage = createAiMessage(opening.aiText, opening.wordTimings);
       setConversationHistory([openingMessage]);
-      await playAiAudio(opening.audioBase64, opening.audioMimeType, openingMessage);
+      await playAiAudio(
+        {
+          audioBase64: opening.audioBase64,
+          audioUrl: opening.audioUrl,
+          mimeType: opening.audioMimeType
+        },
+        openingMessage
+      );
       await startRecording();
     } catch (startError) {
       setError(startError instanceof Error ? startError.message : "Could not start the AI conversation.");
@@ -468,7 +464,6 @@ export default function ScenarioScreen() {
     recordingStartedAtRef.current = now;
     lastSpeechAtRef.current = now;
     resetWaveformLevels();
-    setElapsedSeconds(0);
     setSessionState("recording");
     startMeteringMonitor();
   }
@@ -530,7 +525,7 @@ export default function ScenarioScreen() {
         aiMessage
       );
 
-      await playAiAudio(turn.audioBase64, turn.audioMimeType, aiMessage);
+      await playAiAudio({ audioBase64: turn.audioBase64, mimeType: turn.audioMimeType }, aiMessage);
 
       if (turn.isComplete || turn.turnIndex >= MAX_USER_TURNS) {
         await requestFeedback(updatedHistory);
@@ -543,11 +538,24 @@ export default function ScenarioScreen() {
     }
   }
 
-  async function playAiAudio(audioBase64: string, mimeType: string, message: ConversationMessage) {
+  async function playAiAudio(
+    source: { audioBase64?: string; audioUrl?: string; mimeType: string },
+    message: ConversationMessage
+  ) {
     setSessionState("ai-speaking");
-    const extension = mimeType.includes("mpeg") || mimeType.includes("mp3") ? "mp3" : "m4a";
+    const extension = source.mimeType.includes("mpeg") || source.mimeType.includes("mp3") ? "mp3" : "m4a";
     const path = `${FileSystem.cacheDirectory ?? ""}socialign-${message.id}.${extension}`;
-    await FileSystem.writeAsStringAsync(path, audioBase64, { encoding: FileSystem.EncodingType.Base64 });
+
+    if (source.audioUrl) {
+      const download = await FileSystem.downloadAsync(source.audioUrl, path);
+      if (download.status !== 200) {
+        throw new Error("The AI response audio could not be downloaded.");
+      }
+    } else if (source.audioBase64) {
+      await FileSystem.writeAsStringAsync(path, source.audioBase64, { encoding: FileSystem.EncodingType.Base64 });
+    } else {
+      throw new Error("The AI response audio is missing.");
+    }
 
     playerRef.current?.remove();
     const player = createAudioPlayer({ uri: path }, { updateInterval: 80 });
@@ -674,7 +682,7 @@ export default function ScenarioScreen() {
               <DifficultyChip difficulty={scenario.difficulty} />
             )}
           </View>
-          <Text style={styles.scenarioTitle}>{scenario.title}</Text>
+          {!sessionStarted ? <Text style={styles.scenarioTitle}>{scenario.title}</Text> : null}
         </View>
 
         {!sessionStarted ? (
@@ -757,10 +765,7 @@ export default function ScenarioScreen() {
                   style={[styles.message, styles.userMessage, styles.recordingUserMessage]}
                 >
                   {sessionState === "recording" ? (
-                    <View style={styles.recordingBubbleContent}>
-                      <RecordingWaveform levels={waveformLevels} />
-                      <Text style={styles.recordingTime}>{formatTime(elapsedSeconds)}</Text>
-                    </View>
+                    <RecordingWaveform levels={waveformLevels} />
                   ) : (
                     <View style={styles.submittingBubble}>
                       <ActivityIndicator color="#17201c" />
@@ -830,12 +835,6 @@ function statusLabel(state: SessionState) {
     return "Analyzing your conversation";
   }
   return "";
-}
-
-function formatTime(seconds: number) {
-  const minutes = Math.floor(seconds / 60);
-  const remaining = seconds % 60;
-  return `${minutes}:${String(remaining).padStart(2, "0")}`;
 }
 
 const styles = StyleSheet.create({
@@ -925,19 +924,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingTop: CHAT_FADE_HEIGHT
   },
-  recordingBubbleContent: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 10,
-    minWidth: 240,
-    width: "100%"
-  },
-  recordingTime: {
-    color: "#17201c",
-    flexShrink: 0,
-    fontFamily: "Fredoka_600SemiBold",
-    fontSize: 14,
-    minWidth: 42
+  recordingUserMessage: {
+    width: "78%"
   },
   submittingBubble: {
     alignItems: "center",
@@ -959,9 +947,6 @@ const styles = StyleSheet.create({
   userMessage: {
     alignSelf: "flex-end",
     backgroundColor: "rgba(223,238,227,0.94)"
-  },
-  recordingUserMessage: {
-    minWidth: "62%"
   },
   messageText: {
     color: "#17201c",

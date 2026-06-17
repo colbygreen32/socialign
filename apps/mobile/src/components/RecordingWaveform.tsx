@@ -64,24 +64,23 @@ export function RecordingWaveform({ levels }: { levels: number[] }) {
 
 const styles = StyleSheet.create({
   wrap: {
+    alignSelf: "stretch",
     alignItems: "center",
     backgroundColor: "rgba(255,255,255,0.72)",
     borderColor: "rgba(23,32,28,0.16)",
     borderRadius: 12,
     borderWidth: 1,
-    flex: 1,
     flexDirection: "row",
     height: WAVEFORM_HEIGHT,
-    justifyContent: "space-between",
-    minWidth: 180,
     overflow: "hidden",
-    paddingHorizontal: 4
+    paddingHorizontal: 8,
+    width: "100%"
   },
   barSlot: {
     alignItems: "center",
+    flex: 1,
     height: WAVEFORM_HEIGHT,
-    justifyContent: "center",
-    width: BAR_WIDTH
+    justifyContent: "center"
   },
   bar: {
     backgroundColor: "#17201c",

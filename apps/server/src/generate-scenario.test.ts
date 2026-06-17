@@ -48,6 +48,7 @@ describe("scenario generation helpers", () => {
     const prompt = buildScenarioImagePrompt("A farmers market vendor smiling at a produce stall.", "Vendor");
     expect(prompt).toContain("9:19.5");
     expect(prompt).toContain("Vertical portrait");
+    expect(prompt).toContain("Environmental portrait");
     expect(prompt).toContain("Vendor");
   });
 

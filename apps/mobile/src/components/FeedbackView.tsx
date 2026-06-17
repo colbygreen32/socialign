@@ -333,7 +333,6 @@ function FeedbackIssueReportForm({
   const [comment, setComment] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   const targetLabel = labelForFeedbackIssueTarget(target);
 
@@ -353,23 +352,13 @@ function FeedbackIssueReportForm({
 
     try {
       await submitFeedbackIssue({ conversationId, target, comment: trimmed });
-      setSubmitted(true);
       Keyboard.dismiss();
+      onClose();
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "Could not send your feedback.");
     } finally {
       setSubmitting(false);
     }
-  }
-
-  if (submitted) {
-    return (
-      <>
-        <Text style={styles.modalTitle}>Thanks</Text>
-        <Text style={styles.tipText}>We saved your note about {targetLabel.toLowerCase()}.</Text>
-        <PrimaryButton onPress={onClose}>Done</PrimaryButton>
-      </>
-    );
   }
 
   return (

@@ -16,7 +16,9 @@ import {
 import { createFeedbackIssueId, insertFeedbackIssue, parseFeedbackIssueTarget } from "./feedback-issues";
 import { buildFeedbackPrompt, buildRolePlayPrompt, MAX_USER_TURNS, parseFeedbackJson } from "./prompts";
 import { generateScenario } from "./generate-scenario";
+import { hasCachedOpeningAudio, synthesizeAndStoreOpeningAudio } from "./opening-audio";
 import { getScenarioById, insertScenario, listScenarios } from "./scenarios";
+import { textToSpeech } from "./tts";
 import { getElevenLabsVoiceId } from "./voice-profiles";
 import { getOrCreateUserFromAuth } from "./users";
 import type {
@@ -114,19 +116,29 @@ app.post("/api/scenarios/generate", async (req, res) => {
 
 app.post("/api/opening", async (req, res) => {
   try {
-    requireEnv(["ELEVENLABS_API_KEY"]);
-
     const scenario = await getScenarioById(stringField(req.body.scenarioId) ?? "");
     if (!scenario) {
       return res.status(400).json({ error: "Unknown scenario." });
     }
 
-    const elevenLabsVoiceId = await getElevenLabsVoiceId(scenario.voiceId);
-    const { audioBase64, audioMimeType, wordTimings } = await textToSpeech(
-      scenario.openingLine,
-      elevenLabsVoiceId,
-      scenario.ttsModelId
-    );
+    let audioUrl: string | undefined;
+    let audioMimeType = "audio/mpeg";
+    let wordTimings: WordTiming[] = [];
+
+    if (hasCachedOpeningAudio(scenario)) {
+      audioUrl = scenario.openingAudioUrl;
+      wordTimings = scenario.openingWordTimings ?? [];
+    } else {
+      requireEnv(["ELEVENLABS_API_KEY"]);
+      const openingAudio = await synthesizeAndStoreOpeningAudio(scenario);
+      await insertScenario({
+        ...scenario,
+        openingAudioUrl: openingAudio.openingAudioUrl,
+        openingWordTimings: openingAudio.openingWordTimings
+      });
+      audioUrl = openingAudio.openingAudioUrl;
+      wordTimings = openingAudio.openingWordTimings;
+    }
 
     const user = await getOrCreateUserFromAuth(req.auth!);
     const conversation = buildConversation({
@@ -140,9 +152,9 @@ app.post("/api/opening", async (req, res) => {
     const response: OpeningResponse = {
       conversationId: conversation.id,
       aiText: scenario.openingLine,
-      audioBase64,
       audioMimeType,
-      wordTimings
+      wordTimings,
+      ...(audioUrl ? { audioUrl } : {})
     };
 
     return res.json(response);
@@ -506,95 +518,6 @@ async function generateFeedback(
 
   const data = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
   return parseFeedbackJson(data.choices?.[0]?.message?.content ?? "", history, scenario);
-}
-
-async function textToSpeech(text: string, voiceId: string, modelId: string) {
-  const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/with-timestamps`, {
-    method: "POST",
-    headers: {
-      "xi-api-key": process.env.ELEVENLABS_API_KEY ?? "",
-      "Content-Type": "application/json",
-      Accept: "application/json"
-    },
-    body: JSON.stringify({
-      text,
-      model_id: modelId,
-      voice_settings: {
-        stability: 0.45,
-        similarity_boost: 0.75
-      }
-    })
-  });
-
-  if (!response.ok) {
-    throw new Error(`ElevenLabs text-to-speech failed: ${await response.text()}`);
-  }
-
-  const data = (await response.json()) as {
-    audio_base64?: string;
-    normalized_alignment?: ElevenLabsAlignment;
-    alignment?: ElevenLabsAlignment;
-  };
-
-  if (!data.audio_base64) {
-    throw new Error("ElevenLabs text-to-speech returned no audio.");
-  }
-
-  return {
-    audioBase64: data.audio_base64,
-    audioMimeType: "audio/mpeg",
-    wordTimings: toWordTimings(data.normalized_alignment ?? data.alignment)
-  };
-}
-
-interface ElevenLabsAlignment {
-  characters?: string[];
-  character_start_times_seconds?: number[];
-  character_end_times_seconds?: number[];
-}
-
-export function toWordTimings(alignment?: ElevenLabsAlignment): WordTiming[] {
-  if (
-    !alignment?.characters?.length ||
-    !alignment.character_start_times_seconds?.length ||
-    !alignment.character_end_times_seconds?.length
-  ) {
-    return [];
-  }
-
-  const timings: WordTiming[] = [];
-  let currentWord = "";
-  let wordStart: number | null = null;
-  let wordEnd = 0;
-
-  alignment.characters.forEach((character, index) => {
-    const start = alignment.character_start_times_seconds?.[index];
-    const end = alignment.character_end_times_seconds?.[index];
-    if (typeof start !== "number" || typeof end !== "number") {
-      return;
-    }
-
-    if (/\s/.test(character)) {
-      if (currentWord && wordStart !== null) {
-        timings.push({ word: currentWord, start: wordStart, end: wordEnd });
-      }
-      currentWord = "";
-      wordStart = null;
-      return;
-    }
-
-    if (wordStart === null) {
-      wordStart = start;
-    }
-    currentWord += character;
-    wordEnd = end;
-  });
-
-  if (currentWord && wordStart !== null) {
-    timings.push({ word: currentWord, start: wordStart, end: wordEnd });
-  }
-
-  return timings;
 }
 
 function openAiJsonHeaders() {

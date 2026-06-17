@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toWordTimings } from "./index";
+import { toWordTimings } from "./tts";
 
 describe("toWordTimings", () => {
   it("groups character alignment into word timings", () => {

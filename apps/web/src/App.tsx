@@ -40,7 +40,6 @@ export default function App() {
   const [sessionState, setSessionState] = useState<SessionState>("idle");
   const [feedback, setFeedback] = useState<FeedbackReport | null>(null);
   const [error, setError] = useState<string>("");
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [completedUserTurns, setCompletedUserTurns] = useState(0);
   const [revealedWordCounts, setRevealedWordCounts] = useState<Record<string, number>>({});
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -66,6 +65,8 @@ export default function App() {
   const previousFeedback = bestConversation?.feedback ?? null;
   const previousHistory = bestConversation?.transcript ?? emptyHistory;
   const hideConversationHeader = !feedback;
+  const isLiveSession =
+    !showingResults && (sessionState !== "idle" || history.length > 0);
 
   useEffect(() => {
     if (!scenarioId) {
@@ -105,15 +106,6 @@ export default function App() {
   useEffect(() => {
     historyRef.current = history;
   }, [history]);
-
-  useEffect(() => {
-    if (sessionState !== "recording") {
-      return;
-    }
-
-    const intervalId = window.setInterval(() => setElapsedSeconds((seconds) => seconds + 1), 1000);
-    return () => window.clearInterval(intervalId);
-  }, [sessionState]);
 
   useEffect(() => {
     transcriptWindowRef.current?.scrollTo({
@@ -190,7 +182,14 @@ export default function App() {
       const openingMessage = createAiMessage(opening.aiText, opening.wordTimings);
       setConversationHistory([openingMessage]);
       setSessionState("ai-speaking");
-      await playAiAudio(opening.audioBase64, opening.audioMimeType, openingMessage);
+      await playAiAudio(
+        {
+          audioBase64: opening.audioBase64,
+          audioUrl: opening.audioUrl,
+          mimeType: opening.audioMimeType
+        },
+        openingMessage
+      );
       await startRecording();
     } catch (openingError) {
       setError(openingError instanceof Error ? openingError.message : "Could not start the AI conversation.");
@@ -217,7 +216,6 @@ export default function App() {
         streamRef.current = null;
         submitTurn(new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" }));
       };
-      setElapsedSeconds(0);
       autoEndingTurnRef.current = false;
       hasDetectedSpeechRef.current = false;
       firstSpeechAtRef.current = null;
@@ -295,7 +293,7 @@ export default function App() {
         aiMessage
       );
       setSessionState("ai-speaking");
-      await playAiAudio(turn.audioBase64, turn.audioMimeType, aiMessage);
+      await playAiAudio({ audioBase64: turn.audioBase64, mimeType: turn.audioMimeType }, aiMessage);
 
       if (turn.isComplete || turn.turnIndex >= MAX_USER_TURNS) {
         await requestFeedback(updatedHistory);
@@ -308,9 +306,19 @@ export default function App() {
     }
   }
 
-  async function playAiAudio(audioBase64: string, mimeType: string, message?: ConversationMessage) {
+  async function playAiAudio(
+    source: { audioBase64?: string; audioUrl?: string; mimeType: string },
+    message?: ConversationMessage
+  ) {
     setSessionState("ai-speaking");
-    const audio = new Audio(`data:${mimeType};base64,${audioBase64}`);
+    const src =
+      source.audioUrl ??
+      (source.audioBase64 ? `data:${source.mimeType};base64,${source.audioBase64}` : "");
+    if (!src) {
+      throw new Error("The AI response audio is missing.");
+    }
+
+    const audio = new Audio(src);
     const animationId = { current: 0 };
     const revealWords = () => {
       if (!message?.wordTimings?.length) {
@@ -412,7 +420,6 @@ export default function App() {
     setRevealedWordCounts({});
     setFeedback(null);
     setError("");
-    setElapsedSeconds(0);
     setSessionState("idle");
   }
 
@@ -608,7 +615,7 @@ export default function App() {
 
       <section className="scenario-bar" aria-label="Scenario selection">
         <button className="scenario-card selected" onClick={returnHome} type="button">
-          <span>{selectedScenario.title}</span>
+          {!isLiveSession ? <span>{selectedScenario.title}</span> : null}
           <DifficultyChip difficulty={selectedScenario.difficulty} />
           <small>Change scenario</small>
         </button>
@@ -742,9 +749,7 @@ export default function App() {
                           className="waveform-canvas in-message"
                           height="52"
                           ref={waveformCanvasRef}
-                          width="520"
                         />
-                        <span className="recording-time">{formatTime(elapsedSeconds)}</span>
                       </div>
                       <button className="primary-action secondary recording-end-button" type="button" onClick={endTurn}>
                         End now
@@ -1320,12 +1325,6 @@ async function readApiError(response: Response) {
   } catch {
     return "The server returned an error.";
   }
-}
-
-function formatTime(totalSeconds: number) {
-  const minutes = Math.floor(totalSeconds / 60).toString().padStart(2, "0");
-  const seconds = (totalSeconds % 60).toString().padStart(2, "0");
-  return `${minutes}:${seconds}`;
 }
 
 function labelForCategory(name: string) {

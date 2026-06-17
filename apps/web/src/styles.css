@@ -763,21 +763,19 @@ h2 {
 }
 
 .recording-message {
-  min-width: min(78%, 420px);
+  width: min(78%, 720px);
 }
 
 .recording-bubble-content {
-  display: grid;
-  grid-template-columns: minmax(160px, 1fr) auto;
-  align-items: center;
-  gap: 12px;
+  width: 100%;
 }
 
-.recording-time {
-  color: #17201c;
-  font-size: 0.9rem;
-  font-weight: 850;
-  font-variant-numeric: tabular-nums;
+.waveform-canvas.in-message {
+  border-color: rgba(23, 32, 28, 0.16);
+  background: rgba(255, 255, 255, 0.72);
+  display: block;
+  height: 52px;
+  width: 100%;
 }
 
 .submitting-bubble {
@@ -848,11 +846,6 @@ h2 {
   border: 1px solid #dbe1d9;
   border-radius: 8px;
   background: linear-gradient(180deg, #fbfdf9 0%, #eef3ed 100%);
-}
-
-.waveform-canvas.in-message {
-  border-color: rgba(23, 32, 28, 0.16);
-  background: rgba(255, 255, 255, 0.72);
 }
 
 .pulse,
@@ -1374,17 +1367,6 @@ h2 {
   flex: 1 1 140px;
 }
 
-.feedback-issue-success {
-  display: grid;
-  gap: 14px;
-}
-
-.feedback-issue-success p {
-  margin: 0;
-  color: #405149;
-  line-height: 1.5;
-}
-
 .category-tip-title {
   color: #17201c;
   font-size: 0.95rem;
@@ -1653,10 +1635,6 @@ h2 {
 
   .waveform-canvas {
     width: 100%;
-  }
-
-  .recording-bubble-content {
-    grid-template-columns: 1fr;
   }
 
   .message {

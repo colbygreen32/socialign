@@ -1,14 +1,15 @@
 import { ObjectId, type WithId } from "mongodb";
 import { getDb } from "./db";
 import { objectIdToString, toObjectId } from "./object-id";
-import { deleteScenarioImage } from "./s3";
+import { deleteScenarioImage, deleteScenarioOpeningAudio } from "./s3";
+import { formatCreatedAt, scenarioCreatedAtForInsert } from "./scenario-dates";
 import type { Scenario } from "@socialign/shared/types";
 
 const collectionName = "scenarios";
 
 interface ScenarioDocument extends Omit<Scenario, "voiceId" | "createdAt"> {
   voiceId: ObjectId;
-  createdAt?: string;
+  createdAt?: Date;
 }
 
 function toScenario(
@@ -18,13 +19,14 @@ function toScenario(
   return {
     ...rest,
     voiceId: objectIdToString(voiceId),
-    createdAt: createdAt ?? _id.getTimestamp().toISOString()
+    createdAt: formatCreatedAt(createdAt, _id.getTimestamp())
   };
 }
 
-function toScenarioDocument(scenario: Scenario): ScenarioDocument {
+function toScenarioDocument(scenario: Scenario): Omit<ScenarioDocument, "createdAt"> {
+  const { createdAt: _createdAt, ...rest } = scenario;
   return {
-    ...scenario,
+    ...rest,
     voiceId: toObjectId(scenario.voiceId)
   };
 }
@@ -48,7 +50,7 @@ export async function insertScenario(scenario: Scenario): Promise<Scenario> {
     { id: document.id },
     {
       $set: document,
-      $setOnInsert: { createdAt: scenario.createdAt }
+      $setOnInsert: { createdAt: scenarioCreatedAtForInsert(scenario) }
     },
     { upsert: true }
   );
@@ -64,6 +66,7 @@ export async function deleteScenario(id: string): Promise<boolean> {
 
   try {
     await deleteScenarioImage(id);
+    await deleteScenarioOpeningAudio(id);
   } catch {
     // Scenario record is already removed; image cleanup can be retried separately.
   }

@@ -29,6 +29,8 @@ export interface Scenario {
   setting: string;
   goal: string;
   openingLine: string;
+  openingAudioUrl?: string;
+  openingWordTimings?: WordTiming[];
 }
 
 export interface ConversationMessage {
@@ -59,9 +61,10 @@ export interface TurnResponse {
 export interface OpeningResponse {
   conversationId: string;
   aiText: string;
-  audioBase64: string;
   audioMimeType: string;
   wordTimings: WordTiming[];
+  audioBase64?: string;
+  audioUrl?: string;
 }
 
 export interface ScoreCategory {
