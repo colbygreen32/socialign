@@ -247,7 +247,8 @@ platform :ios do
       code_sign_identity: "Apple Distribution",
       profile_name: profile_name,
       profile_uuid: profile_uuid,
-      targets: ["Socialign"]
+      targets: ["Socialign"],
+      build_configurations: ["Release"]
     )
 
     ipa_path = build_app(
